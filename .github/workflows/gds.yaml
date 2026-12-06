@@ -1,48 +1,42 @@
 name: gds
 
-# Harden the design with the Tiny Tapeout IHP flow and run the precheck plus the
-# gate-level testbench.  Pinned to the same tool revisions used by the other
-# Jane Street competition entries (LibreLane 3.1.0.dev3, IHP-Open-PDK 2bbec755,
-# tt-support-tools d66cf17).
+# Harden the design with the official Tiny Tapeout IHP flow for the ttihp27a
+# shuttle (March 2027, CMOS5L), then run the precheck and the gate-level
+# testbench.  Mirrors TinyTapeout/ttihp-verilog-template.
 on:
   push:
-    paths:
-      - 'src/**'
-      - 'test/**'
-      - 'info.yaml'
-      - '.github/workflows/gds.yaml'
   workflow_dispatch:
 
 jobs:
   gds:
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 360
     steps:
-      - name: Checkout repo
-        uses: actions/checkout@v4
+      - name: checkout repo
+        uses: actions/checkout@v7
+        with:
+          submodules: recursive
 
       - name: Build GDS
-        uses: TinyTapeout/tt-gds-action@3412659307918422f3f0727917cf9b499aaca588
+        uses: TinyTapeout/tt-gds-action@ttihp27a
         with:
           pdk: ihp-sg13cmos5l
-          tools-ref: d66cf179e7bc4d296362ab7e2e3b344dc3c4f665
-          librelane-version: 3.1.0.dev3
 
   precheck:
     needs: gds
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     steps:
-      - name: Run Tiny Tapeout precheck
-        uses: TinyTapeout/tt-gds-action/precheck@3412659307918422f3f0727917cf9b499aaca588
-        with:
-          tools-ref: d66cf179e7bc4d296362ab7e2e3b344dc3c4f665
+      - name: Run Tiny Tapeout Precheck
+        uses: TinyTapeout/tt-gds-action/precheck@ttihp27a
 
   gl_test:
     needs: gds
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     steps:
-      - name: Checkout repo
-        uses: actions/checkout@v4
+      - name: checkout repo
+        uses: actions/checkout@v7
+        with:
+          submodules: recursive
 
-      - name: Gate-level test
-        uses: TinyTapeout/tt-gds-action/gl_test@3412659307918422f3f0727917cf9b499aaca588
+      - name: GL test
+        uses: TinyTapeout/tt-gds-action/gl_test@ttihp27a
