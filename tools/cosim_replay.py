@@ -27,7 +27,7 @@ TEST = ROOT / "test"
 WSL_ROOT = "/mnt/c/Users/aacer/Documents/JaneStreet-Fab"
 IVERILOG = "~/opt/iverilog/usr/bin/iverilog"
 VVP = "~/opt/iverilog/usr/bin/vvp"
-SOURCES = ("tt_um_wirespec.v ws_core.v ws_mon_rule.v ws_monitor.v ws_trace.v "
+SOURCES = ("tt_um_wirespec.v ws_core.v ws_mon_rule.v ws_monitor.v "
            "ws_host.v ws_rec.v")
 
 REC_DEPTH = 32

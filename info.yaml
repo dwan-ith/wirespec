@@ -19,7 +19,6 @@ project:
     - "ws_core.v"
     - "ws_mon_rule.v"
     - "ws_monitor.v"
-    - "ws_trace.v"
     - "ws_host.v"
     - "ws_rec.v"
 

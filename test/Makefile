@@ -9,7 +9,6 @@ VERILOG_SOURCES += $(SRC_DIR)/tt_um_wirespec.v
 VERILOG_SOURCES += $(SRC_DIR)/ws_core.v
 VERILOG_SOURCES += $(SRC_DIR)/ws_mon_rule.v
 VERILOG_SOURCES += $(SRC_DIR)/ws_monitor.v
-VERILOG_SOURCES += $(SRC_DIR)/ws_trace.v
 VERILOG_SOURCES += $(SRC_DIR)/ws_host.v
 VERILOG_SOURCES += $(SRC_DIR)/ws_rec.v
 

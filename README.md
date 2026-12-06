@@ -18,7 +18,7 @@ chip against the reference model. See [docs/replay.md](docs/replay.md).
 - Target: Tiny Tapeout IHP SG13CMOS5L, 8x4 tiles, 50 MHz
 - Top module: `tt_um_wirespec`
 - Host interface: 48-bit SPI transactions (load program/rules, run, read back
-  status, trace and cycle count)
+  status, replay record and cycle count)
 
 ## Why it is different
 
@@ -44,7 +44,6 @@ cycle 159"* instead of silently emitting bad traffic.
 | Core | `src/ws_core.v` | 24-bit WS-24 ISA, 128x24 instruction memory, 8 registers, 16-bit cycle counter, 8-deep call stack |
 | Recorder | `src/ws_rec.v` | replay record: 32-bit packets for every external input the core consumes (32 entries today; SRAM planned) |
 | Monitor | `src/ws_monitor.v` | 8 rules x 96 bits, edge/hold/end modes, pre-delay history, 12-bit windows, rule chaining |
-| Trace | `src/ws_trace.v` | 32x40 event buffer (monitor failure > `EMIT` > pin edge) |
 | Host | `src/ws_host.v` | SPI mode-0 command engine with streaming program/rule loads |
 | Top | `src/tt_um_wirespec.v` | Pads, open-drain handling, host SPI, status/fault outputs |
 
@@ -77,15 +76,12 @@ first, active-low CS. `[23:20]` selects the operation; `[19:0]` is the argument.
 | `3` | `SET_RULE` | `ptr[4:0]`, `count[9:0]`; stream `count` raw words |
 | `4` | `RD_REC_STAT` | `{stopped, full, count}` |
 | `5` | `WR_DATA` | 16-bit host data register |
-| `6` | `CTRL` | run / reset / monitor-clear / trace-clear / monitor lock (bit 4, sticky) |
+| `6` | `CTRL` | run / reset / monitor-clear / monitor lock (bit 4, sticky) |
 | `7` | `FORCE` | force pad values (bring-up) |
 | `8` | `RD_STATUS` | status word |
 | `9` | `RD_IMEM` | read one instruction |
 | `A` | `RD_RULE` | read one rule word |
-| `B` | `RD_TRACE_LO` | trace event + pins |
-| `C` | `RD_TRACE_HI` | trace cycle |
 | `D` | `RD_TIME` | `{cycle[15:0], pc[7:0]}` |
-| `E` | `TRACE_POP` | pop the trace FIFO |
 
 A rule is four 24-bit words; stream them `w3, w2, w1, w0` for each rule.
 
@@ -114,7 +110,7 @@ and the hardened netlist.
 ## Repository layout
 
 ```
-src/            synthesisable Verilog (top, core, monitor, per-rule unit, trace, host)
+src/            synthesisable Verilog (top, core, monitor, per-rule unit, replay recorder, host)
 wirespec/       Python ISA, model, compiler, monitor, inference, SMT checker, decoders
 examples/       .ws protocol programs
 tests/          pytest suite (model, compiler, monitor, cosim, decoders)
@@ -166,9 +162,14 @@ yowasp-yosys tools/synth_top.ys
   fixed. `WIRESPEC_RTL=1 python -m pytest`: 80 passed, 1 skipped. Whole-chip
   generic synthesis is now ~32.5K cells before technology mapping, mostly
   flip-flop memories, so moving them to SRAM is the next hardware step.
+- 2026-12-06: first real GDS run at 8x4 placed at 66% utilisation with no
+  setup violations at 50 MHz, but hold-fix buffering crowded detailed
+  placement (DPL-0033). The 32x40 edge-trace FIFO (`ws_trace.v`, ~4.1K cells,
+  1,280 flops) was removed: the replay record already rebuilds every pin the
+  chip drives and every value it reads.
 
 - All four examples pass model, RTL core/monitor, and host-SPI top-level
-  co-simulation, including trace and rule readback.
+  co-simulation, including rule readback.
 - RTL pin traces are decoded by protocol-independent decoders.
 - The monitor was restructured into eight `ws_mon_rule` instances.  The old
   monolithic 8x-unrolled block made `proc`/ABC run for minutes and emit a

@@ -9,16 +9,13 @@
 //   5 WR_DATA    arg[15:0]                        host mailbox read by HOST op
 //   2 RD_REC     arg[9:0] packet index, arg[15] 0 = low 16 bits, 1 = high 16
 //   4 RD_REC_STAT {stopped, full, 11'b0, count[10:0]}
-//   6 CTRL       arg[0] run, [1] reset, [2] monitor clear, [3] trace clear,
+//   6 CTRL       arg[0] run, [1] reset, [2] monitor clear,
 //                [4] monitor lock (sticky until chip reset)
 //   7 FORCE      arg[7:0] pins, arg[8] enable
 //   8 RD_STATUS
 //   9 RD_IMEM    arg[6:0] address
 //   A RD_RULE    arg[4:0] word index
-//   B RD_TRACE_LO
-//   C RD_TRACE_HI
 //   D RD_TIME    {cycle[15:0], pc[7:0]}
-//   E TRACE_POP
 module ws_host (
     input  wire        clk,
     input  wire        rst_n,
@@ -41,8 +38,6 @@ module ws_host (
     output reg         run,
     output reg         host_rst,
     output reg         mon_clr,
-    output reg         trace_clear,
-    output reg         trace_pop,
     output reg  [7:0]  force_pins,
     output reg         force_en,
     output reg  [15:0] host_data,
@@ -51,7 +46,6 @@ module ws_host (
     input  wire [31:0] rec_rd_data,
     input  wire [23:0] rec_stat,
     input  wire [23:0] status_in,
-    input  wire [39:0] trace_rd_data,
     input  wire [15:0] cycle_in,
     input  wire [7:0]  pc_in
 );
@@ -82,13 +76,13 @@ module ws_host (
             remaining <= 0; mode <= 0;
             imem_we <= 0; imem_addr <= 0; imem_wdata <= 0;
             rule_we <= 0; rule_idx <= 0; rule_wsel <= 0; rule_data <= 0;
-            run <= 0; host_rst <= 0; mon_clr <= 0; trace_clear <= 0; trace_pop <= 0;
+            run <= 0; host_rst <= 0; mon_clr <= 0;
             force_pins <= 0; force_en <= 0; host_data <= 0; mon_lock <= 0;
         end else if (ena) begin
             sclk_s1 <= sclk;  sclk_s2 <= sclk_s1;
             cs_s1 <= cs_n;    cs_s2 <= cs_s1;
             mosi_s1 <= mosi;
-            imem_we <= 0; rule_we <= 0; trace_pop <= 0; host_rst <= 0;
+            imem_we <= 0; rule_we <= 0; host_rst <= 0;
 
             if (cs_s1) begin
                 bitcnt <= 0;
@@ -131,14 +125,12 @@ module ws_host (
                                 run <= arg[0];
                                 host_rst <= arg[1];
                                 mon_clr <= arg[2];
-                                trace_clear <= arg[3];
                                 if (arg[4]) mon_lock <= 1'b1;
                             end
                             4'h7: begin
                                 force_pins <= arg[7:0];
                                 force_en <= arg[8];
                             end
-                            4'hE: trace_pop <= 1'b1;
                             default: ;
                         endcase
                         case (op)
@@ -148,8 +140,6 @@ module ws_host (
                             4'h8: resp <= status_in;
                             4'h9: resp <= imem_rdata;
                             4'hA: resp <= rule_rdata;
-                            4'hB: resp <= trace_rd_data[23:0];
-                            4'hC: resp <= {8'h00, trace_rd_data[39:24]};
                             4'hD: resp <= {cycle_in, pc_in};
                             default: resp <= 24'h0;
                         endcase

@@ -29,7 +29,7 @@ module tt_um_wirespec #(
     wire host_cs_n = ui_in[2];
 
     // ---- host control
-    wire        run, host_rst, host_mon_clr, trace_clear, trace_pop;
+    wire        run, host_rst, host_mon_clr;
     wire [7:0]  force_pins;
     wire        force_en;
     wire [15:0] host_data;
@@ -78,10 +78,6 @@ module tt_um_wirespec #(
     wire [15:0] fail_cycle, fail_trig_cycle;
     wire [7:0]  fail_pins;
 
-    // ---- trace
-    wire [39:0] trace_rd;
-    wire [5:0]  trace_count;
-    wire        trace_overflow;
 
     wire all_stop  = core_halted | mon_halt;
     wire rst_n_eff = rst_n & ~host_rst;
@@ -124,39 +120,6 @@ module tt_um_wirespec #(
         .fail_cycle(fail_cycle), .fail_trig_cycle(fail_trig_cycle), .fail_pins(fail_pins)
     );
 
-    // ---- trace push: monitor failure > EMIT > pin edge
-    reg [7:0] prev_pins;
-    wire edge_det = (pin_wire != prev_pins);
-    reg  trace_push;
-    reg  [7:0] trace_event;
-    always @(posedge clk or negedge rst_n) begin
-        if (!rst_n) begin
-            prev_pins <= 8'h00;
-        end else if (ena) begin
-            prev_pins <= pin_wire;
-        end
-    end
-    always @* begin
-        if (fail_valid) begin
-            trace_push = 1'b1; trace_event = 8'h03;   // monitor
-        end else if (core_emit_we) begin
-            trace_push = 1'b1; trace_event = 8'h01;   // emit
-        end else if (edge_det) begin
-            trace_push = 1'b1; trace_event = 8'h02;   // edge
-        end else begin
-            trace_push = 1'b0; trace_event = 8'h00;
-        end
-    end
-
-    wire [39:0] trace_push_data = {cycle_lo, pin_wire, trace_event, pc};
-
-    ws_trace trace (
-        .clk(clk), .rst_n(rst_n_eff), .ena(ena),
-        .clear(trace_clear), .push(trace_push), .push_data(trace_push_data),
-        .rd_data(trace_rd), .rd_pop(trace_pop),
-        .count(trace_count), .overflow(trace_overflow)
-    );
-
     wire [7:0] all_fault = fault | mon_fault;
 
     ws_rec #(.DEPTH(REC_DEPTH), .AW(REC_AW)) rec (
@@ -176,14 +139,13 @@ module tt_um_wirespec #(
         .rule_we(rule_we), .rule_idx(rule_idx), .rule_wsel(rule_wsel),
         .rule_data(rule_data), .rule_raddr(rule_raddr), .rule_rdata(rule_rdata),
         .run(run), .host_rst(host_rst), .mon_clr(host_mon_clr),
-        .trace_clear(trace_clear), .trace_pop(trace_pop),
         .force_pins(force_pins), .force_en(force_en), .host_data(host_data),
         .mon_lock(mon_lock),
         .rec_raddr(rec_raddr), .rec_rd_data(rec_rd),
         .rec_stat({rec_stopped, rec_full, 11'b0, {(11-REC_AW-1){1'b0}}, rec_count}),
-        .status_in({all_fault, core_halted, run, mon_en_eff, trace_overflow,
-                    trace_count, 5'b0, mon_lock}),
-        .trace_rd_data(trace_rd), .cycle_in(cycle_lo), .pc_in(pc)
+        .status_in({all_fault, core_halted, run, mon_en_eff, rec_full,
+                    11'b0, mon_lock}),
+        .cycle_in(cycle_lo), .pc_in(pc)
     );
 
     reg heartbeat;

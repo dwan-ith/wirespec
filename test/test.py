@@ -57,7 +57,7 @@ def build_commands(comp):
     words = list(comp.program.words)
     rules = rule_words(comp)
     cmds = [
-        CTRL << 20 | 0x2 | 0x4 | 0x8,       # reset core, monitor and trace
+        CTRL << 20 | 0x2 | 0x4,             # reset core and monitor
         SET_IMEM | (len(words) << 7),
         *[w & 0xFFFFFF for w in words],
         SET_RULE | (len(rules) << 5),

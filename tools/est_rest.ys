@@ -9,7 +9,7 @@ hierarchy -top ws_host
 proc; opt
 stat
 
-read_verilog -I src src/ws_trace.v
-hierarchy -top ws_trace
+read_verilog -I src src/ws_rec.v
+hierarchy -top ws_rec
 proc; opt; memory -nomap; opt
 stat

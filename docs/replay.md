@@ -112,6 +112,7 @@ the record instead of from pins. It raises `Divergence` when:
   yet, so the buffer cannot wrap and keep only the most recent part of a run.
   Adding checkpoints needs a register snapshot; that is the next design step.
 - Pins the firmware never reads are not in the record, because they cannot
-  affect execution. The edge trace (`ws_trace.v`) still captures them.
+  affect execution. (The older 32-entry edge-trace FIFO that captured them was
+  removed to make room at 8x4; see the README status.)
 - Exactness is shown by simulation on the RTL, not yet on the gate-level
   netlist and not yet formally.

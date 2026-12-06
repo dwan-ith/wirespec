@@ -1,7 +1,7 @@
 """Co-simulate the full Tiny Tapeout top through its host SPI port.
 
 Loads program + rules entirely over the wire, runs the emulator, then reads
-status and trace back.  This is the "the real SPI host port and pins" leg of
+status and the replay record back.  This is the "the real SPI host port and pins" leg of
 the verification plan.
 
 Usage: python tools/cosim_top.py examples/i2c_glitch.ws
@@ -29,10 +29,8 @@ CTRL = 0x6
 RD_STATUS = 0x8 << 20
 RD_IMEM = 0x9 << 20
 RD_RULE = 0xA << 20
-RD_TRACE_LO = 0xB << 20
-RD_TRACE_HI = 0xC << 20
 RD_TIME = 0xD << 20
-TRACE_POP = 0xE << 20
+RD_REC_STAT = 0x4 << 20
 
 
 def rule_words(comp):
@@ -69,13 +67,10 @@ def build_commands(comp, burn):
         cmds.append(RD_RULE | n)                          # read back rule 0 words
     idx["st1"] = len(cmds)
     cmds.append(RD_STATUS)
-    idx["tlo"] = len(cmds)
-    cmds.append(RD_TRACE_LO)
-    idx["thi"] = len(cmds)
-    cmds.append(RD_TRACE_HI)
+    idx["rec"] = len(cmds)
+    cmds.append(RD_REC_STAT)
     idx["time"] = len(cmds)
     cmds.append(RD_TIME)
-    cmds.append(TRACE_POP)
     idx["st2"] = len(cmds)
     cmds.append(RD_STATUS)
     return cmds, idx
@@ -95,7 +90,7 @@ def run_rtl(cmds, ext):
     cmd = (
         f"cd {WSL_ROOT}/test && {IVERILOG} -g2012 -DWS_SIM -I ../src -o /tmp/tb_top.out "
         f"tb_top.v ../src/tt_um_wirespec.v ../src/ws_core.v ../src/ws_mon_rule.v "
-        f"../src/ws_monitor.v ../src/ws_trace.v ../src/ws_host.v ../src/ws_rec.v && "
+        f"../src/ws_monitor.v ../src/ws_host.v ../src/ws_rec.v && "
         f"{VVP} /tmp/tb_top.out +ext={ext:02x}"
     )
     out = subprocess.run(["wsl", "-d", "Ubuntu", "--", "bash", "-lc", cmd],
@@ -161,8 +156,8 @@ def decode_status(s: int) -> dict:
         "halted": (s >> 15) & 1,
         "run": (s >> 14) & 1,
         "mon_en": (s >> 13) & 1,
-        "overflow": (s >> 12) & 1,
-        "trace_count": (s >> 6) & 0x3F,
+        "rec_full": (s >> 12) & 1,
+        "mon_lock": s & 1,
     }
 
 
@@ -181,8 +176,9 @@ def main() -> int:
     status = decode_status(resp[idx["st2"]])
     status1 = decode_status(resp[idx["st1"]])
     rules = rule_words(comp)
-    trace_cycle = resp[idx["thi"]] & 0xFFFF
-    trace_event = (resp[idx["tlo"]] >> 8) & 0xFF
+    rec_stat = resp[idx["rec"]]
+    rec_count, rec_stopped = rec_stat & 0x7FF, (rec_stat >> 23) & 1
+    run_cycles = (resp[idx["time"]] >> 8) & 0xFFFF
 
     print(f"example {path.name}")
     print(f"  status {status}")
@@ -190,8 +186,8 @@ def main() -> int:
           f"(expected {comp.program.words[0]:06x})")
     print(f"  rule0 words = "
           + " ".join(f"{resp[idx['rules'] + n]:06x}" for n in range(4)))
-    print(f"  trace front: cycle={trace_cycle} event={trace_event:#04x} "
-          f"count {status1['trace_count']}->{status['trace_count']}")
+    print(f"  replay record: {rec_count} packets, stopped={rec_stopped}; "
+          f"core cycles={run_cycles}")
 
     ok = True
 
@@ -212,10 +208,10 @@ def main() -> int:
     for n in range(4):
         if resp[idx["rules"] + n] != (rules[n] & 0xFFFFFF):
             fail(f"RD_RULE word {n} mismatch")
-    if status["trace_count"] != status1["trace_count"] - 1:
-        fail("TRACE_POP did not decrement the trace count")
-    if mdl.cycles and not (0 < trace_cycle <= mdl.cycles + 8):
-        fail(f"trace cycle {trace_cycle} out of range")
+    if not rec_stopped or rec_count == 0:
+        fail("replay record has no STOP packet")
+    if mdl.cycles and not (0 < run_cycles <= mdl.cycles + 8):
+        fail(f"core cycle count {run_cycles} out of range")
     has_fault = bool(status["fault"])
     if path.name == "i2c_glitch.ws":
         if not (status["fault"] & 0x4):
@@ -225,8 +221,6 @@ def main() -> int:
             fail(f"unexpected fault {status['fault']:#x}")
     if not status["halted"]:
         fail("core did not halt")
-    if status["trace_count"] == 0:
-        fail("empty trace")
     print("MATCH" if ok else "MISMATCH")
     return 0 if ok else 1
 
