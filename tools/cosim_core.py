@@ -21,7 +21,7 @@ IVERILOG = "~/opt/iverilog/usr/bin/iverilog"
 VVP = "~/opt/iverilog/usr/bin/vvp"
 
 
-def write_hex(path: Path, words, count=128) -> None:
+def write_hex(path: Path, words, count=64) -> None:
     lines = [f"{w & 0xFFFFFF:06x}" for w in words] + ["000000"] * (count - len(words))
     path.write_text("\n".join(lines) + "\n")
 

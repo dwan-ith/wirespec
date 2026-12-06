@@ -13,7 +13,7 @@
 //   uo_out[7:4] fault[3:0]
 //   uio[7:0]  eight protocol pins (push-pull / open-drain, bidirectional)
 module tt_um_wirespec #(
-    parameter IMEM_WORDS = 128
+    parameter IMEM_WORDS = 64
 ) (
     input  wire [7:0] ui_in,
     output wire [7:0] uo_out,

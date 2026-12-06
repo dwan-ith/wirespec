@@ -62,7 +62,7 @@ def run_rtl(max_cycles: int, ext: int):
 def main() -> int:
     path = Path(sys.argv[1]) if len(sys.argv) > 1 else ROOT / "examples/i2c_glitch.ws"
     comp = compiler.compile_file(str(path))
-    write_hex(TEST / "program.hex", comp.program.words, 128)
+    write_hex(TEST / "program.hex", comp.program.words, 64)
     write_rules(TEST / "rules.hex", comp)
     ext = 0
     for pin in comp.pins:

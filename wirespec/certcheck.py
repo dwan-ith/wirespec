@@ -30,8 +30,9 @@ except Exception:  # pragma: no cover - exercised only without z3 installed
     sat = unsat = None
 
 
-FRAME_MIN_GAP = 8
-FRAME_OFFSET = 9
+SCHED_CONST = 8
+FRAME_MIN_GAP = 10
+FRAME_OFFSET = 11
 BASE_REG = 7
 NOW_REG = 5
 DELTA_REG = 6
@@ -83,49 +84,68 @@ def _decode(word: int) -> tuple[int, int, int, int]:
     return isa.decode(word)
 
 
-def _check_block(words: list[int], event: dict, first: bool, result: CheckResult) -> None:
-    pc = event["pc"]
-    if pc < 8 or pc >= len(words):
-        result.error(f"event pc {pc} is outside the program")
-        return
+def _check_op(words: list[int], at: int, spec: tuple, what: str, result: CheckResult) -> bool:
+    op, rd, rs, imm = spec
+    if at < 0 or at >= len(words):
+        result.error(f"{what}: pc {at} is outside the program")
+        return False
+    word = words[at]
+    if not _is_op(word, op):
+        result.error(f"{what}: pc {at} is {isa.disasm(word)}, expected opcode {op}")
+        return False
+    if rd is not None and _rd(word) != rd:
+        result.error(f"{what}: pc {at} wrong rd")
+        return False
+    if rs is not None and _rs(word) != rs:
+        result.error(f"{what}: pc {at} wrong rs")
+        return False
+    if imm is not None:
+        got = _imm15(word) if op == isa.LI else _imm(word)
+        if got != imm:
+            result.error(f"{what}: pc {at} immediate {got}, certificate says {imm}")
+            return False
+    return True
+
+
+def _check_sched(words: list[int], addr: int, result: CheckResult) -> bool:
+    """The shared deadline routine: TIME; SUB; SUB; SUB; JC ret; JZ ret; DLYR; ret: RET."""
+    ret = addr + 7
     expect = [
         (isa.TIME, NOW_REG, None, None),
         (isa.SUB, NOW_REG, BASE_REG, None),
-        (isa.LI, DELTA_REG, None, event["target"]),
         (isa.SUB, DELTA_REG, NOW_REG, None),
         (isa.SUB, DELTA_REG, CONST_REG, None),
-        (isa.JC, None, None, pc),
-        (isa.JZ, None, None, pc),
+        (isa.JC, None, None, ret),
+        (isa.JZ, None, None, ret),
         (isa.DLYR, DELTA_REG, None, None),
+        (isa.RET, None, None, None),
     ]
-    for offset, (op, rd, rs, imm) in enumerate(expect):
-        word = words[pc - 8 + offset]
-        if not _is_op(word, op):
-            result.error(
-                f"event {event['time']}: pc {pc - 8 + offset} is {isa.disasm(word)}, expected opcode {op}"
-            )
-            return
-        if rd is not None and _rd(word) != rd:
-            result.error(f"event {event['time']}: pc {pc - 8 + offset} wrong rd")
-            return
-        if rs is not None and _rs(word) != rs:
-            result.error(f"event {event['time']}: pc {pc - 8 + offset} wrong rs")
-            return
-        if imm is not None:
-            got = _imm15(word) if op == isa.LI else _imm(word)
-            if got != imm:
-                result.error(
-                    f"event {event['time']}: pc {pc - 8 + offset} immediate {got}, certificate says {imm}"
-                )
-                return
+    for offset, spec in enumerate(expect):
+        if not _check_op(words, addr + offset, spec, "scheduler", result):
+            return False
+    result.check(f"scheduler routine at pc {addr}..{ret} matches")
+    return True
+
+
+def _check_block(words: list[int], event: dict, sched: int, result: CheckResult) -> None:
+    pc = event["pc"]
+    if pc < 2 or pc >= len(words):
+        result.error(f"event pc {pc} is outside the program")
+        return
+    what = f"event {event['time']}"
+    if not _check_op(words, pc - 2, (isa.LI, DELTA_REG, None, event["target"]), what, result):
+        return
+    if not _check_op(words, pc - 1, (isa.CALL, None, None, sched), what, result):
+        return
     if not _is_op(words[pc], isa.SETP):
-        result.error(f"event {event['time']}: pc {pc} is not setp")
+        result.error(f"{what}: pc {pc} is not setp")
         return
     if _imm(words[pc]) != event["shadow"]:
         result.error(
-            f"event {event['time']}: setp shadow 0x{_imm(words[pc]):02x}, certificate says 0x{event['shadow']:02x}"
+            f"{what}: setp shadow 0x{_imm(words[pc]):02x}, certificate says 0x{event['shadow']:02x}"
         )
-    result.check(f"event {event['time']}: deadline block at pc {pc - 8}..{pc} matches")
+        return
+    result.check(f"{what}: deadline block at pc {pc - 2}..{pc} matches")
 
 
 def _z3_block(target: int, result: CheckResult) -> None:
@@ -133,12 +153,12 @@ def _z3_block(target: int, result: CheckResult) -> None:
         result.error("z3 is not installed; cannot prove the deadline algebra")
         return
     t, base, T = Int("t"), Int("base"), Int("T")
-    r6 = T - (t - base) - FRAME_MIN_GAP
+    r6 = T - (t - base) - SCHED_CONST
     drive = If(r6 < 0, t + 6, If(r6 == 0, t + 7, t + 7 + r6))
     event_cycle = drive + 1
     solver = Solver()
     solver.add(T == target)
-    solver.add(T - (t - base) >= FRAME_MIN_GAP - 1)
+    solver.add(T - (t - base) >= SCHED_CONST - 1)
     solver.add(event_cycle != base + T)
     if solver.check() == unsat:
         result.check(f"z3: T={target} lands exactly at base+T")
@@ -245,17 +265,31 @@ def check_certificate(cert: dict, *, use_z3: bool = True) -> CheckResult:
         events = cert.get("events", [])
         if not events:
             result.error("frame certificate has no events")
+        if scheduler.get("const") != SCHED_CONST:
+            result.error("certificate const is not the checker's scheduler constant")
         # The constant register must be loaded with 8 before the first block.
         first_pc = events[0]["pc"] if events else 0
         found_const = False
-        for index in range(0, max(0, first_pc - 8)):
+        for index in range(0, max(0, first_pc - 2)):
             word = words[index]
-            if _is_op(word, isa.LI) and _rd(word) == CONST_REG and _imm15(word) == FRAME_MIN_GAP:
+            if _is_op(word, isa.LI) and _rd(word) == CONST_REG and _imm15(word) == SCHED_CONST:
                 found_const = True
         if not found_const:
             result.error("constant register r4 is not loaded with 8 before the frame")
         else:
             result.check("r4 is loaded with the deadline constant 8")
+
+        # Every event block calls the same routine; check it once.
+        sched = None
+        if events and 1 <= events[0]["pc"] - 1 < len(words) and _is_op(words[events[0]["pc"] - 1], isa.CALL):
+            sched = _imm(words[events[0]["pc"] - 1])
+            if sched < first_pc:
+                result.error(f"scheduler routine at pc {sched} overlaps the frame")
+                sched = None
+            elif not _check_sched(words, sched, result):
+                sched = None
+        elif events:
+            result.error("first event does not call the scheduler routine")
 
         previous_time = -1
         for i, event in enumerate(events):
@@ -269,7 +303,8 @@ def check_certificate(cert: dict, *, use_z3: bool = True) -> CheckResult:
                 result.error(
                     f"event {i}: target {event['target']} is not time+{FRAME_OFFSET}"
                 )
-            _check_block(words, event, i == 0, result)
+            if sched is not None:
+                _check_block(words, event, sched, result)
             if use_z3:
                 _z3_block(event["target"], result)
             previous_time = event["time"]
@@ -283,11 +318,22 @@ def check_certificate(cert: dict, *, use_z3: bool = True) -> CheckResult:
             if base_pc is None:
                 result.error("no TIME r7 base read")
             else:
-                first_time_pc = events[0]["pc"] - 8
-                slack = events[0]["target"] - (first_time_pc - base_pc)
-                if slack < FRAME_MIN_GAP - 1:
+                # Straight-line code from the base read to the first CALL, then
+                # the routine's TIME one cycle later.
+                call_pc = events[0]["pc"] - 1
+                multi = (isa.JMP, isa.JZ, isa.JNZ, isa.JC, isa.CALL, isa.RET,
+                         isa.DLYI, isa.DLYR, isa.WAITP, isa.HALT)
+                ok_path = all(
+                    not any(_is_op(words[k], op) for op in multi)
+                    for k in range(base_pc, call_pc)
+                )
+                if not ok_path:
+                    result.error("code between the base read and the first event is not straight-line")
+                first_time = call_pc - base_pc + 1
+                slack = events[0]["target"] - first_time
+                if slack < SCHED_CONST - 1:
                     result.error(
-                        f"first event is infeasible: target-now={slack}, need at least {FRAME_MIN_GAP - 1}"
+                        f"first event is infeasible: target-now={slack}, need at least {SCHED_CONST - 1}"
                     )
                 else:
                     result.check("first event is inside the scheduler's feasible range")

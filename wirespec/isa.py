@@ -28,7 +28,7 @@ from typing import Iterable, Sequence
 WORD_BITS = 24
 WORD_MASK = (1 << WORD_BITS) - 1
 REG_COUNT = 8
-IMEM_WORDS = 128
+IMEM_WORDS = 64
 TRACE_DEPTH = 32
 RULE_COUNT = 8
 RULE_WORDS = 4

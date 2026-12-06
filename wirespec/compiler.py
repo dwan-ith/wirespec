@@ -22,9 +22,16 @@ from . import lang
 from .model import Pin, Rule, Trigger
 
 
-# The frame scheduler uses two instructions (TIME, SUB) plus the four-instruction
-# delay calculation.  An event can be no closer than this to the previous one.
-FRAME_MIN_GAP = 8
+# Frame scheduling.  Each event is `LI r6,T; CALL sched; SETP`, and one shared
+# routine does the deadline arithmetic:
+#   sched: TIME r5; SUB r5,r7; SUB r6,r5; SUB r6,r4; JC ret; JZ ret; DLYR r6
+#   ret:   RET
+# From TIME to SETP this is the same eight cycles (plus the delay) as the old
+# inline block, so SCHED_CONST is unchanged.  The LI and CALL add two cycles
+# between one SETP and the next TIME, so the minimum gap and the offset of the
+# first event both grow by two.
+SCHED_CONST = 8
+FRAME_MIN_GAP = 10
 FRAME_OFFSET = FRAME_MIN_GAP + 1
 
 
@@ -103,7 +110,7 @@ class Compilation:
                 "now_reg": 5,
                 "delta_reg": 6,
                 "const_reg": 4,
-                "const": FRAME_MIN_GAP,
+                "const": SCHED_CONST,
                 "offset": FRAME_OFFSET,
                 "min_gap": FRAME_MIN_GAP,
             },
@@ -425,24 +432,15 @@ def _compile_frame(device: lang.Device, tolerance: int = 0) -> Compilation:
 
     shadow = idle
     frame_events: list[dict] = []
-    builder.emit(isa.LI, rd=4, imm=8)
+    builder.emit(isa.LI, rd=4, imm=SCHED_CONST)
     builder.emit(isa.TIME, rd=7)  # scheduler base
     builder.emit(isa.MON, imm=1)
 
+    sched_label = "__sched"
     for time, group in _frame_groups(device):
         target = time + FRAME_OFFSET
-        builder.emit(isa.TIME, rd=5, line=group[0].line)
-        builder.emit(isa.SUB, rd=5, rs=7, line=group[0].line)
         builder.emit(isa.LI, rd=6, imm=target & 0x7FFF, line=group[0].line)
-        builder.emit(isa.SUB, rd=6, rs=5, line=group[0].line)
-        builder.emit(isa.SUB, rd=6, rs=4, line=group[0].line)
-        drive_label = builder.unique("drive")
-        # JC/JZ both skip the delay if the deadline is already inside the
-        # scheduler's own overhead.
-        builder.branch(isa.JC, drive_label, group[0].line)
-        builder.branch(isa.JZ, drive_label, group[0].line)
-        builder.emit(isa.DLYR, rd=6, line=group[0].line)
-        builder.label(drive_label, group[0].line)
+        builder.branch(isa.CALL, sched_label, group[0].line)
         for event in group:
             index = device.pin_index(event.pin)
             value = int(lang.evaluate(event.value, device.params))
@@ -467,6 +465,18 @@ def _compile_frame(device: lang.Device, tolerance: int = 0) -> Compilation:
             }
         )
     builder.emit(isa.HALT)
+    # Shared deadline routine.  JC/JZ skip the delay if the deadline is
+    # already inside the routine's own overhead.
+    builder.label(sched_label)
+    builder.emit(isa.TIME, rd=5)
+    builder.emit(isa.SUB, rd=5, rs=7)
+    builder.emit(isa.SUB, rd=6, rs=5)
+    builder.emit(isa.SUB, rd=6, rs=4)
+    builder.branch(isa.JC, "__sched_ret")
+    builder.branch(isa.JZ, "__sched_ret")
+    builder.emit(isa.DLYR, rd=6)
+    builder.label("__sched_ret")
+    builder.emit(isa.RET)
     program = builder.finish()
     rules = [_rule_from_decl(device, r) for r in device.rules]
     if not rules:

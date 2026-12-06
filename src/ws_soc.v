@@ -3,7 +3,7 @@
 // Core + Temporal Contract Monitor.  (Host, trace and pin pads are added by
 // the Tiny Tapeout top level.)
 module ws_soc #(
-    parameter IMEM_WORDS = 128
+    parameter IMEM_WORDS = 64
 ) (
     input  wire        clk,
     input  wire        rst_n,

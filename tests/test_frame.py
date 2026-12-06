@@ -5,7 +5,7 @@ from wirespec.model import Machine
 def test_uart_frame_compiles_and_matches_contract():
     comp = compiler.compile_file("examples/uart_tx.ws")
     assert len(comp.rules) >= 4
-    assert len(comp.program.words) <= 128
+    assert len(comp.program.words) <= 64
 
     machine = Machine(comp.program, comp.pins, comp.rules)
     result = machine.run(20_000)

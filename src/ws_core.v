@@ -4,7 +4,7 @@
 // in one cycle except DLYI/DLYR (n cycles), WAITP (until match or timeout) and
 // HALT.  The reference model in wirespec/model.py is the oracle.
 module ws_core #(
-    parameter IMEM_WORDS = 128
+    parameter IMEM_WORDS = 64
 ) (
     input  wire        clk,
     input  wire        rst_n,
@@ -40,6 +40,7 @@ module ws_core #(
     output wire [31:0] cycle_full
 );
 
+    localparam IMEM_AW = $clog2(IMEM_WORDS);
     reg [23:0] imem [0:IMEM_WORDS-1];
     reg [15:0] regs [0:7];
     reg        z, c;
@@ -54,7 +55,7 @@ module ws_core #(
 
     integer i;
 
-    wire [23:0] word = imem[pc[6:0]];
+    wire [23:0] word = imem[pc[IMEM_AW-1:0]];
     wire [5:0]  op   = word[23:18];
     wire [2:0]  rd   = word[17:15];
     wire [2:0]  rs   = word[14:12];
@@ -69,7 +70,7 @@ module ws_core #(
     wire [15:0] andi_result = a & {4'b0, imm};
     wire [15:0] ori_result = a | {4'b0, imm};
 
-    assign imem_rdata = imem[imem_raddr[6:0]];
+    assign imem_rdata = imem[imem_raddr[IMEM_AW-1:0]];
     assign cycle_full = cycle;
 
     // ---- replay record.  Every value the core takes from outside the chip
@@ -106,7 +107,7 @@ module ws_core #(
     // Host-visible instruction store port.  Decoupled from execution so the
     // program can be loaded over SPI while the core is held stopped.
     always @(posedge clk) begin
-        if (imem_we) imem[imem_addr[6:0]] <= imem_wdata;
+        if (imem_we) imem[imem_addr[IMEM_AW-1:0]] <= imem_wdata;
     end
 
     wire [7:0] next_pc_default = pc + 8'd1;
