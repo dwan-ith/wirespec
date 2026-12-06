@@ -1,0 +1,10 @@
+# Generic synthesis + area estimate for the WS-24 core and monitor.
+# Run: yowasp-yosys tools/synth.ys
+read_verilog -I src src/ws_core.v
+hierarchy -top ws_core
+synth -top ws_core
+stat
+read_verilog -I src src/ws_monitor.v
+hierarchy -top ws_monitor
+synth -top ws_monitor
+stat

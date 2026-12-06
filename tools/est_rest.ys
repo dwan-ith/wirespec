@@ -1,0 +1,15 @@
+# Core, host and trace estimates (full opt).
+read_verilog -I src src/ws_core.v
+hierarchy -top ws_core
+proc; opt; memory -nomap; opt
+stat
+
+read_verilog -I src src/ws_host.v
+hierarchy -top ws_host
+proc; opt
+stat
+
+read_verilog -I src src/ws_trace.v
+hierarchy -top ws_trace
+proc; opt; memory -nomap; opt
+stat

@@ -1,0 +1,14 @@
+# Whole-chip elaboration + generic synthesis (no ABC; the local yowasp ABC
+# build is broken).  Run: yowasp-yosys tools/synth_top.ys
+# The authoritative cell/area numbers come from the LibreLane flow in
+# .github/workflows/gds.yaml.
+read_verilog -I src src/ws_mon_rule.v
+read_verilog -I src src/ws_monitor.v
+read_verilog -I src src/ws_core.v
+read_verilog -I src src/ws_trace.v
+read_verilog -I src src/ws_host.v
+read_verilog -I src src/ws_rec.v
+read_verilog -I src src/tt_um_wirespec.v
+hierarchy -top tt_um_wirespec
+synth -top tt_um_wirespec -noabc
+stat

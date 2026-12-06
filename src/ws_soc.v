@@ -1,0 +1,65 @@
+`include "ws_pkg.vh"
+
+// Core + Temporal Contract Monitor.  (Host, trace and pin pads are added by
+// the Tiny Tapeout top level.)
+module ws_soc #(
+    parameter IMEM_WORDS = 128
+) (
+    input  wire        clk,
+    input  wire        rst_n,
+    input  wire        ena,
+    input  wire [7:0]  pins_wire,
+    input  wire [15:0] host_data,
+    input  wire        imem_we,
+    input  wire [7:0]  imem_addr,
+    input  wire [23:0] imem_wdata,
+    output wire [7:0]  out_shadow,
+    output wire [7:0]  oe,
+    output wire [7:0]  od,
+    output wire        halted,
+    output wire [7:0]  fault,
+    output wire [15:0] cycle_lo,
+    output wire [7:0]  pc,
+    output wire        emit_we,
+    output wire [7:0]  emit_val,
+    output wire        fail_valid,
+    output wire [2:0]  fail_rule,
+    output wire [2:0]  fail_kind,
+    output wire [15:0] fail_cycle,
+    output wire [15:0] fail_trig_cycle,
+    output wire [7:0]  fail_pins
+);
+
+    wire mon_en, mon_clr;
+    wire mon_halt;
+    wire [7:0] mon_fault;
+    wire core_halted;
+
+    // Once either side halts (program HALT or a monitor failure), both the
+    // core and the monitor stop, matching the reference model's semantics.
+    wire all_stop = core_halted | mon_halt;
+
+    ws_core #(.IMEM_WORDS(IMEM_WORDS)) core (
+        .clk(clk), .rst_n(rst_n), .ena(ena & ~all_stop),
+        .pins_sync(pins_wire), .pins_wire(pins_wire),
+        .out_shadow(out_shadow), .oe(oe), .od(od),
+        .halted(core_halted), .fault(fault), .cycle_lo(cycle_lo), .pc(pc),
+        .imem_we(imem_we), .imem_addr(imem_addr), .imem_wdata(imem_wdata),
+        .host_data(host_data),
+        .mon_en(mon_en), .mon_clr(mon_clr),
+        .emit_we(emit_we), .emit_val(emit_val)
+    );
+
+    ws_monitor monitor (
+        .clk(clk), .rst_n(rst_n), .ena(ena & ~all_stop),
+        .pins(pins_wire), .cycle(cycle_lo), .pc(pc),
+        .mon_en(mon_en), .mon_clr(mon_clr),
+        .rule_we(1'b0), .rule_idx(3'd0), .rule_wsel(2'd0), .rule_data(24'h0),
+        .fault(mon_fault), .halt_req(mon_halt),
+        .fail_valid(fail_valid), .fail_rule(fail_rule), .fail_kind(fail_kind),
+        .fail_cycle(fail_cycle), .fail_trig_cycle(fail_trig_cycle), .fail_pins(fail_pins)
+    );
+
+    assign halted = core_halted | mon_halt;
+
+endmodule

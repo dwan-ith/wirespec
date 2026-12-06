@@ -1,0 +1,59 @@
+# Tiny Tapeout project information
+project:
+  title:        "WireSpec"
+  author:       "aacer"
+  discord:      ""
+  description:  "Self-checking protocol emulator: firmware drives the pins, an inferred temporal contract monitor checks every frame (Jane Street protocol emulator competition)"
+  language:     "Verilog"
+  clock_hz:     50000000
+
+  # 8x4 is the Jane Street competition maximum (confirmed 2026-11-09).
+  tiles: "8x4"
+
+  top_module:  "tt_um_wirespec"
+
+  # List your project's source files here.  Headers are resolved from src/ via
+  # the include path and are not compiled as separate sources.
+  source_files:
+    - "tt_um_wirespec.v"
+    - "ws_core.v"
+    - "ws_mon_rule.v"
+    - "ws_monitor.v"
+    - "ws_trace.v"
+    - "ws_host.v"
+    - "ws_rec.v"
+
+# The pinout of your project. Leave unused pins blank. DO NOT delete or add any pins.
+pinout:
+  # Inputs
+  ui[0]: "HOST_SCLK"
+  ui[1]: "HOST_MOSI"
+  ui[2]: "HOST_CS_N"
+  ui[3]: ""
+  ui[4]: ""
+  ui[5]: ""
+  ui[6]: ""
+  ui[7]: ""
+
+  # Outputs
+  uo[0]: "HOST_MISO"
+  uo[1]: "RUN"
+  uo[2]: "HEARTBEAT"
+  uo[3]: "FAULT"
+  uo[4]: "FAULT0"
+  uo[5]: "FAULT1"
+  uo[6]: "FAULT2"
+  uo[7]: "FAULT3"
+
+  # Bidirectional pins (protocol pins, push-pull or open-drain)
+  uio[0]: "P0"
+  uio[1]: "P1"
+  uio[2]: "P2"
+  uio[3]: "P3"
+  uio[4]: "P4"
+  uio[5]: "P5"
+  uio[6]: "P6"
+  uio[7]: "P7"
+
+# Do not change!
+yaml_version: 6

@@ -1,0 +1,15 @@
+__pycache__/
+*.pyc
+.pytest_cache/
+test/sim_build/
+test/results.xml
+test/tb.fst
+test/*.hex
+build/
+
+# Local notes, chat history and competition research: not part of the design
+AGENT_CONTEXT.md
+CHAT_HISTORY.md
+research_notes/
+reports/
+docs/COMPETITIVE_ANALYSIS.md

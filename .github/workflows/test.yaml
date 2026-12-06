@@ -1,0 +1,75 @@
+name: test
+
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  python:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repo
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install packages
+        run: pip install pytest pyyaml z3-solver
+
+      - name: Run Python and model tests
+        run: python -m pytest -q
+
+  rtl:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repo
+        uses: actions/checkout@v4
+
+      - name: Install Icarus Verilog
+        run: sudo apt-get update && sudo apt-get install -y iverilog
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install cocotb
+        run: pip install -r test/requirements.txt pytest
+
+      - name: Run the chip testbench
+        shell: bash
+        run: |
+          cd test
+          make clean
+          make
+          test -f results.xml
+          ! grep -E '<(failure|error)' results.xml
+
+      - name: Upload waveform and results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: rtl-test-results
+          path: |
+            test/tb.fst
+            test/results.xml
+
+  synth:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repo
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install Yosys (WASM build)
+        run: pip install yowasp-yosys
+
+      - name: Elaborate and synthesise the whole chip
+        run: yowasp-yosys tools/synth_top.ys

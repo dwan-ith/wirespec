@@ -1,0 +1,12 @@
+# Lightweight resource estimate: keep memories intact (memory -nomap) so the
+# report shows the RAM cost as logic blocks rather than millions of gates.
+# Run: yowasp-yosys tools/estimate.ys
+read_verilog -I src src/ws_core.v
+hierarchy -top ws_core
+proc; opt; memory -nomap; opt
+stat
+read_verilog -I src src/ws_mon_rule.v
+read_verilog -I src src/ws_monitor.v
+hierarchy -top ws_monitor
+proc; opt; memory -nomap; opt
+stat

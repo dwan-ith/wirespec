@@ -1,0 +1,6 @@
+# Monitor-only estimate with full opt (collapses proc_mux bloat).
+read_verilog -I src src/ws_mon_rule.v
+read_verilog -I src src/ws_monitor.v
+hierarchy -top ws_monitor
+proc; opt; memory -nomap; opt
+stat

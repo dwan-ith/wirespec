@@ -1,0 +1,211 @@
+`include "ws_pkg.vh"
+
+// WS-24 core: a deterministic single-issue machine.  Every instruction retires
+// in one cycle except DLYI/DLYR (n cycles), WAITP (until match or timeout) and
+// HALT.  The reference model in wirespec/model.py is the oracle.
+module ws_core #(
+    parameter IMEM_WORDS = 128
+) (
+    input  wire        clk,
+    input  wire        rst_n,
+    input  wire        ena,
+    input  wire [7:0]  pins_sync,   // registered pad value read by IN/WAITP
+    input  wire [7:0]  pins_wire,   // actual pad value (for trace only)
+    output reg  [7:0]  out_shadow,
+    output reg  [7:0]  oe,
+    output reg  [7:0]  od,
+    output reg         halted,
+    output reg  [7:0]  fault,
+    output reg  [15:0] cycle_lo,
+    output reg  [7:0]  pc,
+    // instruction store write port (host)
+    input  wire        imem_we,
+    input  wire [7:0]  imem_addr,
+    input  wire [23:0] imem_wdata,
+    // instruction store read port (host)
+    input  wire [7:0]  imem_raddr,
+    output wire [23:0] imem_rdata,
+    // host mailbox
+    input  wire [15:0] host_data,
+    // monitor control
+    output reg         mon_en,
+    output reg         mon_clr,
+    // trace pulse for EMIT
+    output reg         emit_we,
+    output reg  [7:0]  emit_val,
+    // replay-record event for this cycle (valid when the core steps)
+    output reg         rec_ev,
+    output reg  [2:0]  rec_kind,
+    output reg  [15:0] rec_payload,
+    output wire [31:0] cycle_full
+);
+
+    reg [23:0] imem [0:IMEM_WORDS-1];
+    reg [15:0] regs [0:7];
+    reg        z, c;
+    reg [31:0] cycle;
+    reg [11:0] delay_left;
+    reg        waiting;
+    reg [7:0]  wait_mask, wait_value;
+    reg [11:0] wait_timeout, wait_count;
+    reg [7:0]  stack [0:7];
+    reg [2:0]  sp;
+    reg        sp_valid;
+
+    integer i;
+
+    wire [23:0] word = imem[pc[6:0]];
+    wire [5:0]  op   = word[23:18];
+    wire [2:0]  rd   = word[17:15];
+    wire [2:0]  rs   = word[14:12];
+    wire [11:0] imm  = word[11:0];
+    wire [14:0] imm15 = word[14:0];
+    wire [15:0] a = regs[rd];
+    wire [15:0] b = regs[rs];
+    wire signed [11:0] simm = imm;
+    wire [15:0] add_result = a + b;
+    wire [15:0] addi_result = a + {{4{simm[11]}}, simm};
+    wire [15:0] sub_result = a - b;
+    wire [15:0] andi_result = a & {4'b0, imm};
+    wire [15:0] ori_result = a | {4'b0, imm};
+
+    assign imem_rdata = imem[imem_raddr[6:0]];
+    assign cycle_full = cycle;
+
+    // ---- replay record.  Every value the core takes from outside the chip
+    // (IN, HOST, and the outcome of WAITP) is reported here on the cycle it
+    // is consumed.  Everything else the core does is a pure function of the
+    // program and these values, so the host can rebuild every cycle.
+    //   kind 1 IN    payload {pc, value}
+    //   kind 2 HOST  payload data
+    //   kind 3 WAIT  payload {pc, 7'b0, matched}
+    wire wait_match_now = (pins_sync & wait_mask) == (wait_value & wait_mask);
+    wire wait_timeout_now = (wait_timeout != 0) && (wait_count + 12'd1 >= wait_timeout);
+    always @* begin
+        rec_ev = 1'b0; rec_kind = 3'd0; rec_payload = 16'h0000;
+        if (!halted && delay_left == 0) begin
+            if (waiting) begin
+                if (wait_match_now) begin
+                    rec_ev = 1'b1; rec_kind = 3'd3; rec_payload = {pc, 8'h01};
+                end else if (wait_timeout_now) begin
+                    rec_ev = 1'b1; rec_kind = 3'd3; rec_payload = {pc, 8'h00};
+                end
+            end else begin
+                case (op)
+                    `OP_IN:   begin rec_ev = 1'b1; rec_kind = 3'd1; rec_payload = {pc, pins_sync}; end
+                    `OP_HOST: begin rec_ev = 1'b1; rec_kind = 3'd2; rec_payload = host_data; end
+                    `OP_WAITP: if ((pins_sync & a[7:0]) == (b[7:0] & a[7:0])) begin
+                        rec_ev = 1'b1; rec_kind = 3'd3; rec_payload = {pc, 8'h01};
+                    end
+                    default: ;
+                endcase
+            end
+        end
+    end
+
+    // Host-visible instruction store port.  Decoupled from execution so the
+    // program can be loaded over SPI while the core is held stopped.
+    always @(posedge clk) begin
+        if (imem_we) imem[imem_addr[6:0]] <= imem_wdata;
+    end
+
+    wire [7:0] next_pc_default = pc + 8'd1;
+    reg  [7:0] next_pc;
+    reg        take_call, take_ret, do_halt;
+
+    always @(posedge clk) begin
+        if (!rst_n) begin
+            pc <= 0; cycle <= 0; delay_left <= 0; waiting <= 0;
+            z <= 0; c <= 0; halted <= 0; fault <= 0; sp <= 0; sp_valid <= 0;
+            out_shadow <= 0; oe <= 0; od <= 0;
+            mon_en <= 0; mon_clr <= 0; emit_we <= 0; emit_val <= 0;
+            cycle_lo <= 0;
+            for (i = 0; i < 8; i = i + 1) regs[i] <= 0;
+        end else if (ena) begin
+            emit_we <= 0;
+            mon_clr <= 0;
+            cycle <= cycle + 1;
+            cycle_lo <= cycle[15:0];
+
+            if (!halted) begin
+                if (delay_left != 0) begin
+                    delay_left <= delay_left - 1;
+                end else if (waiting) begin
+                    wait_count <= wait_count + 1;
+                    if ((pins_sync & wait_mask) == (wait_value & wait_mask)) begin
+                        waiting <= 0;
+                        pc <= next_pc_default;
+                    end else if (wait_timeout != 0 && wait_count + 1 >= wait_timeout) begin
+                        waiting <= 0;
+                        fault[0] <= 1;
+                        pc <= next_pc_default;
+                    end
+                end else begin
+                    next_pc = next_pc_default;
+                    take_call = 0; take_ret = 0; do_halt = 0;
+                    case (op)
+                        `OP_NOP: ;
+                        `OP_LI:    regs[rd] <= {1'b0, imm15};
+                        `OP_MOV:   regs[rd] <= b;
+                        `OP_ADD: begin regs[rd] <= add_result; z <= (add_result == 0); c <= (a > 16'hFFFF - b); end
+                        `OP_SUB: begin regs[rd] <= sub_result; z <= (sub_result == 0); c <= (a < b); end
+                        `OP_AND: begin regs[rd] <= a & b; z <= ((a & b) == 0); end
+                        `OP_OR:  begin regs[rd] <= a | b; z <= ((a | b) == 0); end
+                        `OP_XOR: begin regs[rd] <= a ^ b; z <= ((a ^ b) == 0); end
+                        `OP_SHL: begin regs[rd] <= a << imm[3:0]; z <= ((a << imm[3:0]) == 0); end
+                        `OP_SHR: begin regs[rd] <= a >> imm[3:0]; z <= ((a >> imm[3:0]) == 0); end
+                        `OP_ADDI: begin regs[rd] <= addi_result; z <= (addi_result == 0); c <= (a > 16'hFFFF - {{4{simm[11]}}, simm}); end
+                        `OP_ANDI: begin regs[rd] <= andi_result; z <= (andi_result == 0); end
+                        `OP_ORI:  begin regs[rd] <= ori_result; z <= (ori_result == 0); end
+                        `OP_CMP:  begin z <= (sub_result == 0); c <= (a < b); end
+                        `OP_JMP:  next_pc = imm[7:0];
+                        `OP_JZ:   if (z) next_pc = imm[7:0];
+                        `OP_JNZ:  if (!z) next_pc = imm[7:0];
+                        `OP_JC:   if (c) next_pc = imm[7:0];
+                        `OP_CALL: begin
+                            if (sp_valid && sp == 3'd7) begin fault[1] <= 1; halted <= 1; end
+                            else begin stack[sp] <= next_pc_default; sp <= sp + 1; sp_valid <= 1; next_pc = imm[7:0]; end
+                        end
+                        `OP_RET: begin
+                            if (!sp_valid) begin fault[1] <= 1; halted <= 1; end
+                            else begin sp <= sp - 1; next_pc = stack[sp - 1]; if (sp == 0) sp_valid <= 0; end
+                        end
+                        `OP_SETP:  out_shadow <= imm[7:0];
+                        `OP_SETM:  oe <= imm[7:0];
+                        `OP_SETOD: od <= imm[7:0];
+                        `OP_SET1:  out_shadow <= out_shadow | imm[7:0];
+                        `OP_CLR1:  out_shadow <= out_shadow & ~imm[7:0];
+                        `OP_TOG1:  out_shadow <= out_shadow ^ imm[7:0];
+                        `OP_IN:    regs[rd] <= {8'b0, pins_sync};
+                        `OP_DLYI:  delay_left <= (imm == 0) ? 12'd0 : (imm - 1);
+                        `OP_DLYR:  delay_left <= (a == 0) ? 12'd0 : (a[11:0] - 1);
+                        `OP_TIME:  regs[rd] <= cycle[15:0];
+                        `OP_WAITP: begin
+                            wait_mask <= a[7:0];
+                            wait_value <= b[7:0];
+                            wait_timeout <= imm;
+                            wait_count <= 0;
+                            if ((pins_sync & a[7:0]) == (b[7:0] & a[7:0])) begin
+                                // condition already true: retire now
+                            end else begin
+                                waiting <= 1;
+                                next_pc = pc; // hold
+                            end
+                        end
+                        `OP_EMIT: begin emit_we <= 1; emit_val <= imm[7:0]; end
+                        `OP_MON: begin
+                            if (imm[0]) mon_en <= 1;
+                            else mon_en <= 0;
+                            if (imm[1]) mon_clr <= 1;
+                        end
+                        `OP_HOST: regs[rd] <= host_data;
+                        `OP_GETP: regs[rd] <= out_shadow;
+                        `OP_HALT: begin halted <= 1; end
+                        default: begin fault[2] <= 1; halted <= 1; end
+                    endcase
+                    pc <= next_pc;
+                end
+            end
+        end
+    end
+endmodule

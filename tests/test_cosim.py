@@ -1,0 +1,111 @@
+"""RTL co-simulation tests.
+
+These are gated on environment variable WIRESPEC_RTL=1 and on the presence of
+WSL + Icarus Verilog, because they shell out to a separate simulator.  The
+Python model is the oracle; the RTL must agree cycle for cycle.
+"""
+
+from __future__ import annotations
+
+import os
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+
+pytestmark = pytest.mark.skipif(
+    os.environ.get("WIRESPEC_RTL") != "1" or shutil.which("wsl") is None,
+    reason="set WIRESPEC_RTL=1 with WSL + Icarus Verilog to run RTL co-sim",
+)
+
+CASES = [
+    ("tools/cosim_core.py", "examples/uart_tx.ws"),
+    ("tools/cosim_core.py", "examples/spi_mode0.ws"),
+    ("tools/cosim_core.py", "examples/i2c_start_stop.ws"),
+    ("tools/cosim_soc.py", "examples/i2c_start_stop.ws"),
+    ("tools/cosim_soc.py", "examples/spi_mode0.ws"),
+    ("tools/cosim_soc.py", "examples/i2c_glitch.ws"),
+]
+
+
+@pytest.mark.parametrize("tool,example", CASES)
+def test_rtl_matches_model(tool, example):
+    proc = subprocess.run(
+        [sys.executable, tool, example],
+        cwd=ROOT, capture_output=True, text=True,
+    )
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+
+
+TOP_CASES = [
+    "examples/uart_tx.ws",
+    "examples/spi_mode0.ws",
+    "examples/i2c_start_stop.ws",
+    "examples/i2c_glitch.ws",
+]
+
+
+@pytest.mark.parametrize("example", TOP_CASES)
+def test_top_host_spi(example):
+    proc = subprocess.run(
+        [sys.executable, "tools/cosim_top.py", example],
+        cwd=ROOT, capture_output=True, text=True,
+    )
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+
+
+# --------------------------------------------------------------- replay
+# The chip records every value its core reads from outside; the host reads the
+# record back over SPI and wirespec.replay rebuilds every cycle.  These tests
+# compare the rebuilt state with the RTL's real state on every cycle, under
+# random pin stimulus and mailbox writes the replay never sees.
+sys.path.insert(0, str(ROOT / "tools"))
+
+
+@pytest.mark.parametrize("seed", [1, 5])
+@pytest.mark.parametrize("name", ["inputs", "waits", "idle", "overflow"])
+def test_replay_is_exact_against_rtl(name, seed):
+    import cosim_replay
+
+    if name == "idle" and seed != 1:
+        pytest.skip("long run; one seed is enough")
+    out = cosim_replay.run_case(name, seed)
+    assert out.ok, (out.divergence, out.mismatches)
+    if name == "overflow":
+        assert out.truncated and out.rtl_info["full"]
+    else:
+        assert out.stopped and out.cycles == len(out.rtl_states)
+
+
+def test_corrupted_rtl_record_is_detected():
+    import cosim_replay
+    from wirespec import replay
+
+    def flip_first_input(words):
+        for i, w in enumerate(words):
+            if (w >> 29) & 7 == replay.KIND_IN:
+                words[i] = w ^ 0x0002
+                return words
+        raise AssertionError("no IN packet")
+
+    out = cosim_replay.run_case("inputs", 1, corrupt=flip_first_input)
+    assert not out.ok
+
+
+@pytest.mark.parametrize("lock", [False, True])
+def test_monitor_lock_over_spi(lock):
+    import cosim_replay
+    from wirespec import isa
+
+    words = isa.assemble(["mon 1", "mon 0", "mon 2", "halt"]).words
+    cmds = [0x6 << 20 | 0x2, 0x1 << 20 | (len(words) << 7)] + list(words)
+    cmds += [0x6 << 20 | (0x11 if lock else 0x01)] + [0x8 << 20] * 3
+    resp, _ = cosim_replay.run_rtl(cmds, 1, 0, 0)
+    status = resp[-1]
+    assert (status >> 15) & 1, "core did not halt"
+    assert ((status >> 13) & 1) == int(lock), "monitor enable after firmware MON 0"
+    assert (status & 1) == int(lock), "lock status bit"
