@@ -106,7 +106,8 @@ the record instead of from pins. It raises `Divergence` when:
 
 ## Known limits (honest list)
 
-- The buffer is 128 flip-flop entries, about 4K flops (a third of the chip).
+- The buffer is 96 flip-flop entries, about 3K flops. At 128 the chip no longer
+  placed: nearly every memory flop needs a hold buffer, so each flop costs twice.
   The monitor was cut from 8 rules to 6 to pay for it. The plan is an IHP SRAM
   macro (256 to 1024 words); the interface does not change.
 - Recording runs from reset to full. There are no periodic state checkpoints

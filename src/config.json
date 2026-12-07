@@ -20,10 +20,9 @@
   "CLOCK_PERIOD": 20,
 
   "//": "Hold slack margin - Increase them in case you are getting hold violations.",
-  "//": "WireSpec: lowered from 0.1/0.05.  Hold repair is already checked with 0.25 ns",
-  "//": "clock uncertainty and a 5% derate; the extra 0.1 ns margin flagged ~6,900",
-  "//": "memory flops (true worst hold slack about +0.03 ns) and its 7,150 delay buffers",
-  "//": "pushed placement to 78.8% and broke legalisation.  Signoff STA still checks hold.",
+  "//": "WireSpec: lowered from 0.1/0.05.  Nearly every memory flop needs a hold buffer",
+  "//": "under the 0.25 ns clock uncertainty (worst -0.07 ns), so hold buffers scale with",
+  "//": "flop count; the smaller margin trims ~500 of them.  Signoff STA still checks hold.",
   "PL_RESIZER_HOLD_SLACK_MARGIN": 0.02,
   "GRT_RESIZER_HOLD_SLACK_MARGIN": 0.02,
 

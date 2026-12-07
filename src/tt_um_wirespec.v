@@ -64,7 +64,7 @@ module tt_um_wirespec #(
     wire        mon_clr_eff = (core_mon_clr & ~mon_lock) | host_mon_clr;
 
     // ---- replay recorder
-    localparam REC_DEPTH = 128;
+    localparam REC_DEPTH = 96;
     localparam REC_AW = 7;
     wire [9:0]  rec_raddr;
     wire [31:0] rec_rd;

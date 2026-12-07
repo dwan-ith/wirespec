@@ -6,7 +6,7 @@ synchroniser, recorder) under Icarus Verilog. Every number below comes from
 
 ## The setup
 
-A device sends `"Jane Street"` to WireSpec over UART (8N1, 100 core cycles per
+A device sends `"Hardcaml"` to WireSpec over UART (8N1, 100 core cycles per
 bit). WireSpec's firmware receives it with a 19-instruction program: wait for the
 line to go idle, wait for the start edge, then delay, `IN`, shift, eight
 times.
@@ -26,13 +26,13 @@ The chip has no way to say what it received. The bytes only ever exist in
 
 ## What the record recovers
 
-After the run, the host reads 111 packets over SPI: 2 `WAIT` and 8 `IN` per
+After the run, the host reads 81 packets over SPI: 2 `WAIT` and 8 `IN` per
 byte, plus `STOP`. From those packets and the program it rebuilds every cycle,
 including the register file:
 
 ```
 === buggy firmware, sender clock +0.0% ===
-received b'Jane Street'   (recovered from rebuilt registers; the chip never output it)
+received b'Hardcaml'   (recovered from rebuilt registers; the chip never output it)
 where samples landed within a bit, vs the real line: 0.06 .. 0.06
 result: CORRECT
 ```
@@ -43,7 +43,7 @@ This is the bug that passes on the bench.
 
 ```
 === buggy firmware, sender clock -3.0% ===
-received b'\x96/\xcfw\xb1@\xa7\x8f\xef\xe6\xaf'
+received b'\x90/O\x8f\xee\xc7/\xaf'
 where samples landed within a bit, vs the real line: 0.00 .. 0.97
 result: WRONG
 ```
@@ -54,29 +54,29 @@ come out as garbage.
 ## Stepping backwards to the cause
 
 The debugger starts from the step at which the first byte was complete. It
-works out which bit is wrong (bit 2 of `'J'`) and steps back through the
+works out which bit is wrong (bit 3 of `'H'`) and steps back through the
 record's input history to the `IN` that read it:
 
 ```
-first wrong byte: #0, got 0x96 expected 0x4a ('J'); lowest wrong bit is bit 2
-stepping back from step 1114 (byte complete) to the IN that read bit 2:
-   step 606  pc 9  (delay, 2 left)   | r1=0080 r2=0080 r3=0006 ...
-   step 607  pc 9  (delay, 1 left)   | r1=0080 r2=0080 r3=0006 ...
-   step 608  pc 9  in r2             | r1=0080 r2=0001 r3=0006 ...  <- read in 0x1   <== read the wrong bit
-   step 609  pc 10 andi r2, 1        | ...
-   step 610  pc 11 shl r2, 7         | ...
-   the pad was sampled at step 606; the sender's bit 2 starts at step 609,
-   so the sample landed 3 steps early, in the previous bit
+first wrong byte: #0, got 0x90 expected 0x48 ('H'); lowest wrong bit is bit 3
+stepping back from step 1114 (byte complete) to the IN that read bit 3:
+   step 706  pc 9  (delay, 2 left)   | r1=0000 r2=0000 r3=0005 ...
+   step 707  pc 9  (delay, 1 left)   | r1=0000 r2=0000 r3=0005 ...
+   step 708  pc 9  in r2             | r1=0000 r2=0000 r3=0005 ...  <- read in 0x0   <== read the wrong bit
+   step 709  pc 10 andi r2, 1        | ...
+   step 710  pc 11 shl r2, 7         | ...
+   the pad was sampled at step 706; the sender's bit 3 starts at step 712,
+   so the sample landed 6 steps early, in the previous bit
 ```
 
-That is the diagnosis. The sample was taken 3 cycles before the sender began
-bit 2, so it read the end of bit 1. Every sample in the buggy run sits next to
+That is the diagnosis. The sample was taken 6 cycles before the sender began
+bit 3, so it read the end of bit 2. Every sample in the buggy run sits next to
 an edge. With the fix, the samples sit 0.21 to 0.42 of the way into each bit,
 and the same 3% slow sender is received correctly:
 
 ```
 === fixed firmware, sender clock -3.0% ===
-received b'Jane Street'
+received b'Hardcaml'
 where samples landed within a bit, vs the real line: 0.21 .. 0.42
 result: CORRECT
 ```
@@ -101,6 +101,6 @@ breakpoint, which stops the protocol and changes its timing. The replay record
 needs neither. The run executes at full speed and is examined afterwards,
 forwards or backwards, at any cycle.
 
-The record has a cost. Here it is 111 packets of 32 bits for an 11-byte
-receive, out of a 128-packet buffer. See [replay.md](replay.md) for the
+The record has a cost. Here it is 81 packets of 32 bits for an 8-byte
+receive, out of a 96-packet buffer. See [replay.md](replay.md) for the
 format, the verification behind "every cycle", and the known limits.
