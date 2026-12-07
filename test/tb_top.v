@@ -74,6 +74,29 @@ module tb_top;
         end
     end
 
+    // Waveform stimulus (+stim): stim.hex holds 32-bit events {delay[31:8],
+    // value[7:0]}; after the core first runs, wait `delay` clocks, then put
+    // `value` on the pins in +smask.  Used for protocol demos (a UART sender).
+    reg  [31:0] stim_ev [0:2047];
+    integer     stim_n = 0, stim_i = 0, stim_wait = -1;
+    reg         stim_file = 0, stim_go = 0;
+    always @(negedge clk) begin
+        if (stim_file) begin
+            if (!stim_go && dut.ena_eff) begin
+                stim_go = 1;
+                if (stim_n > 0) stim_wait = stim_ev[0][31:8];
+            end
+            if (stim_go && stim_i < stim_n) begin
+                if (stim_wait <= 0) begin
+                    external = (external & ~stim_mask) | (stim_ev[stim_i][7:0] & stim_mask);
+                    stim_i = stim_i + 1;
+                    if (stim_i < stim_n) stim_wait = stim_ev[stim_i][31:8];
+                end
+                stim_wait = stim_wait - 1;
+            end
+        end
+    end
+
     // Pin-trace stream for the independent decoders: every pad change while
     // the core is running, tagged with the core cycle.
     reg [7:0] trace_prev = 8'h00;
@@ -119,6 +142,11 @@ module tb_top;
         if (!$value$plusargs("seed=%d", stim_seed)) stim_seed = 1;
         if (!$value$plusargs("speriod=%d", stim_period)) stim_period = 0;
         if (!$value$plusargs("smask=%h", stim_mask)) stim_mask = 8'h00;
+        if ($test$plusargs("stim")) begin
+            stim_file = 1;
+            $readmemh("stim.hex", stim_ev);
+            for (c = 0; c < 2048; c = c + 1) if (stim_ev[c] !== 32'hxxxxxxxx) stim_n = c + 1;
+        end
 `endif
         $readmemh("host_cmds.hex", cmds);
         for (c = 0; c < 4096; c = c + 1) if (cmds[c] !== 24'hxxxxxx) n_cmds = c + 1;

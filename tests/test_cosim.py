@@ -109,3 +109,11 @@ def test_monitor_lock_over_spi(lock):
     assert (status >> 15) & 1, "core did not halt"
     assert ((status >> 13) & 1) == int(lock), "monitor enable after firmware MON 0"
     assert (status & 1) == int(lock), "lock status bit"
+
+
+def test_uart_rx_time_travel_demo_on_rtl():
+    """Buggy receiver passes at 0%, fails at -3%; fixed passes; all on the RTL."""
+    proc = subprocess.run([sys.executable, "tools/demo_uart_rx.py"], cwd=ROOT,
+                          capture_output=True, text=True, timeout=1800)
+    assert proc.returncode == 0, proc.stdout[-3000:] + proc.stderr[-2000:]
+    assert "read the wrong bit" in proc.stdout

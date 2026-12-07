@@ -1,41 +1,59 @@
 # WireSpec
 
-**A self-checking protocol emulator for the Jane Street "protocol emulator" ASIC
-competition.**
+**A protocol emulator chip that records what it reads, so its firmware can be
+debugged backwards.** Built for the Jane Street protocol emulator ASIC
+competition (Tiny Tapeout IHP SG13CMOS5L, 8x4 tiles, 50 MHz, top module
+`tt_um_wirespec`).
 
-WireSpec drives real UART, SPI and I2C pins from a small, host-reloadable
-program, and at the same time checks the wire against a declarative temporal
-contract. Firmware is generated from the same source as the contract, so a
-functional bug and a contract bug cannot hide behind each other. The contract is
-also *inferred* from the firmware and independently checked with SMT before
-anything reaches silicon.
+WireSpec drives eight protocol pins from a small deterministic processor
+(WS-24) whose firmware is loaded over SPI. The protocol is whatever the
+firmware says: UART, SPI, I2C, or one the chip was never designed for.
 
-**New: replay recorder.** The chip records every value its core reads from
-outside (pin samples, host mailbox, how each pin wait ended). From that record
-the host rebuilds every cycle the chip executed, and the same record checks the
-chip against the reference model. See [docs/replay.md](docs/replay.md).
+The core is fully deterministic: no interrupts, fixed instruction timing. So
+the only things that can make one run differ from another are the values it
+reads from outside. The chip **records exactly those values** (pin samples,
+host mailbox reads, how each pin wait ended), each with the cycle and PC it
+was taken at. From that record and the program, the host **rebuilds every
+cycle the chip executed**: PC, all registers, flags and pin outputs. It is the
+idea behind the `rr` debugger, in silicon.
 
-- Target: Tiny Tapeout IHP SG13CMOS5L, 8x4 tiles, 50 MHz
-- Top module: `tt_um_wirespec`
-- Host interface: 48-bit SPI transactions (load program/rules, run, read back
-  status, replay record and cycle count)
+## See it work
 
-## Why it is different
+[docs/demo.md](docs/demo.md): a UART receiver with a classic bug. It passes
+against an exact sender and returns garbage against a 3% slow one. The bytes
+it received never leave the chip, but the rebuilt run shows them. A reverse
+search from the first bad byte lands on the exact `IN` that read the wrong
+bit, and shows that it sampled 3 cycles *before* the sender's bit began.
 
-Most protocol emulators are a fixed set of blocks or a microcoded state machine.
-WireSpec makes the *contract* a first-class hardware object:
+```sh
+python tools/demo_uart_rx.py        # full chip RTL under Icarus; writes VCDs to build/
+```
 
-1. `frame` / `contract` in the `.ws` language emits both the pin-driving
-   firmware and the temporal rules that describe the waveform it should produce.
-2. `wirespec/infer.py` recovers rules from firmware alone, so the contract can be
-   audited against an independent implementation.
-3. `wirespec/certcheck.py` discharges the timing/safety obligations with Z3.
-4. On chip, `ws_monitor` watches the pads cycle by cycle and raises a sticky,
-   attributed failure (`rule`, `kind`, `pins`, trigger cycle) if the wire ever
-   violates the contract.
+## Why trust "every cycle"
 
-The result is an emulator that can say *"that frame was wrong, on rule 2, at
-cycle 159"* instead of silently emitting bad traffic.
+- **Exact against the RTL.** The record read back over SPI rebuilds the RTL's
+  full state on *every* cycle. This holds under random pin stimulus and
+  mailbox writes the replay never sees, across all `WAITP` outcomes, runs of
+  more than 8,191 cycles, and a full buffer.
+- **Corruption is caught.** Each of 564 single-fault corruptions of a record
+  (bit flips, dropped packets) is detected.
+- **It already found real bugs.** Replay compares full state where the older
+  co-simulation compared only pins. It found two mismatches between the RTL
+  and the reference model that the older co-simulation missed (`ADDI` carry,
+  `WAITP` retire cycle) and a hole in the packet format.
+- **The monitor can't be silenced.** A host-owned lock means firmware cannot
+  disable the on-chip contract monitor or clear its failures.
+
+Details, format and the honest list of limits: [docs/replay.md](docs/replay.md).
+
+## Also on the chip: a contract monitor
+
+The `.ws` language generates both the pin-driving firmware and a set of
+temporal rules describing the waveform it should produce. `wirespec/infer.py`
+recovers rules from firmware alone, and `wirespec/certcheck.py` proves the
+frame scheduler's timing with Z3. On chip, `ws_monitor` checks the pads every
+cycle against up to six rules, and latches the first violation with its rule,
+kind and trigger cycle.
 
 ## Architecture
 
@@ -111,13 +129,13 @@ and the hardened netlist.
 
 ```
 src/            synthesisable Verilog (top, core, monitor, per-rule unit, replay recorder, host)
-wirespec/       Python ISA, model, compiler, monitor, inference, SMT checker, decoders
+wirespec/       Python ISA, model, replay, time-travel debugger, compiler, monitor, inference, SMT checker, decoders
 examples/       .ws protocol programs
 tests/          pytest suite (model, compiler, monitor, cosim, decoders)
 test/           cocotb TT testbench, Icarus co-sim testbenches, generated .hex images
 tools/          co-simulation drivers and Yosys area-estimate scripts
 .github/        Tiny Tapeout GDS, precheck, gate-level and test workflows
-docs/           design notes (replay recorder format and verification)
+docs/           replay format and verification, the UART demo walkthrough, datasheet
 ```
 
 ## Running the tests
@@ -155,35 +173,22 @@ yowasp-yosys tools/synth_top.ys
 
 ## Status
 
-- 2026-12-06: added the replay recorder and replay engine (exact on every
-  cycle against the RTL under random stimulus), a host-owned monitor lock, and
-  moved `info.yaml` to 8x4. Replay found two model/RTL mismatches (`ADDI`
-  carry, `WAITP` retire cycle) that the older co-simulation missed; both are
-  fixed. `WIRESPEC_RTL=1 python -m pytest`: 80 passed, 1 skipped. Whole-chip
-  generic synthesis is now ~32.5K cells before technology mapping, mostly
-  flip-flop memories, so moving them to SRAM is the next hardware step.
-- 2026-12-06: first real GDS run at 8x4 placed at 66% utilisation with no
-  setup violations at 50 MHz, but hold-fix buffering crowded detailed
-  placement (DPL-0033). The 32x40 edge-trace FIFO (`ws_trace.v`, ~4.1K cells,
-  1,280 flops) was removed: the replay record already rebuilds every pin the
-  chip drives and every value it reads.
-
-- All four examples pass model, RTL core/monitor, and host-SPI top-level
-  co-simulation, including rule readback.
-- RTL pin traces are decoded by protocol-independent decoders.
-- The monitor was restructured into eight `ws_mon_rule` instances.  The old
-  monolithic 8x-unrolled block made `proc`/ABC run for minutes and emit a
-  ~320k-cell intermediate; the split version runs `proc; opt` in under a second
-  and reports **1,492 cells** for the monitor before technology mapping
-  (down from 7,371).  Whole-chip `synth` (no ABC) completes in ~11 s at
-  **29,798 gate-level cells, 6,170 flip-flops**.  The authoritative area is
-  reported by the LibreLane run in `.github/workflows/gds.yaml`.
-- The Tiny Tapeout CI testbench (`test/`) loads every example over the real host
-  SPI port, records the pads, decodes them independently, and checks status.
-- `info.yaml`, the pinout, the GDS/precheck/gate-level workflows, the RTL CI
-  workflow and the Apache-2.0 license are in place.  Remaining before
-  submission: run the GDS workflow on GitHub and review the reported
-  area/timing.
+- **Build.** At 8x4, the full design places, routes, and passes DRC, LVS and
+  antenna checks. The earlier runs missed setup timing at the slow corner
+  (-0.15 ns), entirely on pin-input paths, because the pins were not
+  synchronised. That is now fixed with a two-flop synchroniser. The run that
+  includes the fix is in progress.
+- **Area.** The record buffer is the point of the chip, so it gets the area.
+  It grew from 32 to 128 packets, and the monitor went from 8 rules to 6 to pay
+  for it. Generic synthesis is about 26K cells, below a version that already
+  routed. Instruction memory is 64 words: the frame compiler shares one
+  deadline routine instead of inlining it, so the UART example went from 98
+  words to 46.
+- **Tests.** `WIRESPEC_RTL=1 python -m pytest`: 87 passed, 1 skipped (a
+  long replay case runs at one seed only). The cocotb Tiny Tapeout harness
+  passes.
+- **Next.** SRAM for the record and instruction memory, periodic checkpoints
+  so the record can wrap, and gate-level replay.
 
 ## License
 
