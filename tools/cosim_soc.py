@@ -12,7 +12,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from wirespec import compiler, monitor  # noqa: E402
+from wirespec import isa, compiler, monitor  # noqa: E402
 from wirespec.model import Machine  # noqa: E402
 
 TEST = ROOT / "test"
@@ -31,7 +31,7 @@ def write_hex(path: Path, words, count: int) -> None:
 def write_rules(path: Path, comp) -> None:
     packed = monitor.pack_rules(comp.rules)
     lines = []
-    for i in range(8):
+    for i in range(isa.RULE_COUNT):
         w0, w1, w2, w3 = packed[4 * i : 4 * i + 4]
         value = (w0 << 72) | (w1 << 48) | (w2 << 24) | w3
         lines.append(f"{value:024x}")

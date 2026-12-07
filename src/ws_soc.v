@@ -39,9 +39,21 @@ module ws_soc #(
     // core and the monitor stop, matching the reference model's semantics.
     wire all_stop = core_halted | mon_halt;
 
+    // Same input synchroniser as the Tiny Tapeout top (see tt_um_wirespec.v).
+    reg  [7:0] ext_s1, ext_s2;
+    always @(posedge clk) begin
+        if (~rst_n | (ena & ~all_stop)) begin
+            ext_s1 <= pins_wire;
+            ext_s2 <= ext_s1;
+        end
+    end
+    wire [7:0] pin_in = (oe & ~od & out_shadow)
+                      | (oe &  od & out_shadow & ext_s2)
+                      | (~oe & ext_s2);
+
     ws_core #(.IMEM_WORDS(IMEM_WORDS)) core (
         .clk(clk), .rst_n(rst_n), .ena(ena & ~all_stop),
-        .pins_sync(pins_wire), .pins_wire(pins_wire),
+        .pins_sync(pin_in), .pins_wire(pin_in),
         .out_shadow(out_shadow), .oe(oe), .od(od),
         .halted(core_halted), .fault(fault), .cycle_lo(cycle_lo), .pc(pc),
         .imem_we(imem_we), .imem_addr(imem_addr), .imem_wdata(imem_wdata),
@@ -52,7 +64,7 @@ module ws_soc #(
 
     ws_monitor monitor (
         .clk(clk), .rst_n(rst_n), .ena(ena & ~all_stop),
-        .pins(pins_wire), .cycle(cycle_lo), .pc(pc),
+        .pins(pin_in), .cycle(cycle_lo), .pc(pc),
         .mon_en(mon_en), .mon_clr(mon_clr),
         .rule_we(1'b0), .rule_idx(3'd0), .rule_wsel(2'd0), .rule_data(24'h0),
         .fault(mon_fault), .halt_req(mon_halt),

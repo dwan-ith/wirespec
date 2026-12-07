@@ -64,8 +64,8 @@ module tt_um_wirespec #(
     wire        mon_clr_eff = (core_mon_clr & ~mon_lock) | host_mon_clr;
 
     // ---- replay recorder
-    localparam REC_DEPTH = 32;
-    localparam REC_AW = 5;
+    localparam REC_DEPTH = 128;
+    localparam REC_AW = 7;
     wire [9:0]  rec_raddr;
     wire [31:0] rec_rd;
     wire [REC_AW:0] rec_count;
@@ -85,7 +85,22 @@ module tt_um_wirespec #(
 
     // pad value: host force_pins overrides, otherwise the pad input pin
     wire [7:0]  pin_wire = force_en ? force_pins : uio_in;
-    wire [7:0]  pin_in   = pin_wire;
+
+    // Two-flop synchroniser for externally driven values.  It shifts on every
+    // step the monitor takes (and throughout reset, which fills it with the
+    // pad value), so a run is deterministic per step.  Pins the chip drives
+    // are taken from its own output registers with no added latency.
+    reg  [7:0]  ext_s1, ext_s2;
+    wire        sync_en = ~rst_n_eff | (ena & ~all_stop);
+    always @(posedge clk) begin
+        if (sync_en) begin
+            ext_s1 <= pin_wire;
+            ext_s2 <= ext_s1;
+        end
+    end
+    wire [7:0]  pin_in = (oe & ~od & out_shadow)          // push-pull driven
+                       | (oe &  od & out_shadow & ext_s2) // open-drain released
+                       | (~oe & ext_s2);                  // input
 
     genvar i;
     generate
@@ -97,7 +112,7 @@ module tt_um_wirespec #(
 
     ws_core #(.IMEM_WORDS(IMEM_WORDS)) core (
         .clk(clk), .rst_n(rst_n_eff), .ena(ena_eff),
-        .pins_sync(pin_in), .pins_wire(pin_wire),
+        .pins_sync(pin_in), .pins_wire(pin_in),
         .out_shadow(out_shadow), .oe(oe), .od(od),
         .halted(core_halted), .fault(fault), .cycle_lo(cycle_lo), .pc(pc),
         .imem_we(imem_we), .imem_addr(imem_addr), .imem_wdata(imem_wdata),
@@ -111,7 +126,7 @@ module tt_um_wirespec #(
 
     ws_monitor monitor (
         .clk(clk), .rst_n(rst_n_eff), .ena(ena & ~all_stop),
-        .pins(pin_wire), .cycle(cycle_lo), .pc(pc),
+        .pins(pin_in), .cycle(cycle_lo), .pc(pc),
         .mon_en(mon_en_eff), .mon_clr(mon_clr_eff),
         .rule_we(rule_we), .rule_idx(rule_idx), .rule_wsel(rule_wsel),
         .rule_data(rule_data), .rule_raddr(rule_raddr), .rule_rdata(rule_rdata),

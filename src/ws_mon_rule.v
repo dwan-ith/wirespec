@@ -16,7 +16,7 @@ module ws_mon_rule (
     input  wire [95:0] rule,
     input  wire [3:0]  chain_stage,
     input  wire [3:0]  chainlen,
-    input  wire [127:0] hist_packed,   // hist[15] newest, hist[0] oldest
+    input  wire [31:0] hist_packed,    // hist[3] newest, hist[0] oldest
     input  wire        handoff_in,
     // state (exposed for debug and for the fail-priority encoder)
     output reg         armed,
@@ -64,7 +64,8 @@ module ws_mon_rule (
     wire        trig_accept = evaluate && trig_hit && !handoff_only;
 
     // ---- qualifier / pre-delay history
-    wire [7:0]  pre_old = hist_packed[(4'd15 - pre_delay) * 8 +: 8];
+    // pre_delay is 0..3 (the field is 4 bits; the top bits must be zero).
+    wire [7:0]  pre_old = hist_packed[(2'd3 - pre_delay[1:0]) * 8 +: 8];
     wire        qual_bad = qual_en &&
                            ((pins & qual_mask) != (qual_val & qual_mask));
     wire        pre_bad  = (pre_mask != 0) &&

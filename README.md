@@ -42,8 +42,8 @@ cycle 159"* instead of silently emitting bad traffic.
 | Block | File | Role |
 |---|---|---|
 | Core | `src/ws_core.v` | 24-bit WS-24 ISA, 64x24 instruction memory, 8 registers, 16-bit cycle counter, 8-deep call stack |
-| Recorder | `src/ws_rec.v` | replay record: 32-bit packets for every external input the core consumes (32 entries today; SRAM planned) |
-| Monitor | `src/ws_monitor.v` | 8 rules x 96 bits, edge/hold/end modes, pre-delay history, 12-bit windows, rule chaining |
+| Recorder | `src/ws_rec.v` | replay record: 32-bit packets for every external input the core consumes (128 entries in flip-flops; SRAM planned) |
+| Monitor | `src/ws_monitor.v` | 6 rules x 96 bits, edge/hold/end modes, 4-cycle pre-delay history, 12-bit windows, rule chaining |
 | Host | `src/ws_host.v` | SPI mode-0 command engine with streaming program/rule loads |
 | Top | `src/tt_um_wirespec.v` | Pads, open-drain handling, host SPI, status/fault outputs |
 

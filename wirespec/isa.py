@@ -30,7 +30,7 @@ WORD_MASK = (1 << WORD_BITS) - 1
 REG_COUNT = 8
 IMEM_WORDS = 64
 TRACE_DEPTH = 32
-RULE_COUNT = 8
+RULE_COUNT = 6
 RULE_WORDS = 4
 
 # Opcodes.  Keep these stable: the RTL decoder and the documentation use them.

@@ -106,7 +106,8 @@ the record instead of from pins. It raises `Divergence` when:
 
 ## Known limits (honest list)
 
-- The buffer is 32 flip-flop entries, about 1K flops. The plan is an IHP SRAM
+- The buffer is 128 flip-flop entries, about 4K flops (a third of the chip).
+  The monitor was cut from 8 rules to 6 to pay for it. The plan is an IHP SRAM
   macro (256 to 1024 words); the interface does not change.
 - Recording runs from reset to full. There are no periodic state checkpoints
   yet, so the buffer cannot wrap and keep only the most recent part of a run.

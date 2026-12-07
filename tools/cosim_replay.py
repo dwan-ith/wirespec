@@ -30,7 +30,7 @@ VVP = "~/opt/iverilog/usr/bin/vvp"
 SOURCES = ("tt_um_wirespec.v ws_core.v ws_mon_rule.v ws_monitor.v "
            "ws_host.v ws_rec.v")
 
-REC_DEPTH = 32
+REC_DEPTH = 128
 CTRL, WR_DATA = 0x6, 0x5
 RD_REC, RD_REC_STAT, RD_STATUS = 0x2 << 20, 0x4 << 20, 0x8 << 20
 SPI_CLOCKS = 4 + 48 * 8 + 6   # clocks per host transaction in tb_top
@@ -94,7 +94,7 @@ PROGRAMS: dict[str, list[str]] = {
     # More inputs than the buffer holds: replay must stop cleanly at the end
     # of the record and still be exact up to there.
     "overflow": [
-        "li r3, 40",
+        "li r3, 150",
         "loop:",
         "in r1",
         "add r0, r1",
@@ -106,7 +106,7 @@ PROGRAMS: dict[str, list[str]] = {
 }
 
 # expected core cycles (rough) so the host keeps the chip clocked long enough
-BUDGET = {"inputs": 400, "waits": 6000, "idle": 37500, "overflow": 500}
+BUDGET = {"inputs": 400, "waits": 6000, "idle": 37500, "overflow": 1800}
 
 
 @dataclass

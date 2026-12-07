@@ -32,11 +32,12 @@ module ws_monitor (
     output reg  [7:0]  fail_pins
 );
 
-    localparam RULE_COUNT = 8;
+    localparam RULE_COUNT = 6;
+    localparam HIST = 4;              // pre_delay 0..3
 
     reg [95:0] rule_mem [0:RULE_COUNT-1];
     reg [7:0]  prev;
-    reg [7:0]  hist [0:15];
+    reg [7:0]  hist [0:HIST-1];
     reg [3:0]  chain_stage;
 
     wire        armed [0:RULE_COUNT-1];
@@ -47,7 +48,8 @@ module ws_monitor (
     wire        rule_fail [0:RULE_COUNT-1];
     wire [2:0]  rule_kind [0:RULE_COUNT-1];
 
-    assign rule_rdata = rule_mem[rule_raddr[4:2]][rule_raddr[1:0]*24 +: 24];
+    assign rule_rdata = (rule_raddr[4:2] < RULE_COUNT)
+                      ? rule_mem[rule_raddr[4:2]][rule_raddr[1:0]*24 +: 24] : 24'h0;
 
     // ---------------------------------------------------------- chain length
     reg [3:0] chainlen;
@@ -62,13 +64,8 @@ module ws_monitor (
     end
 
     // ------------------------------------------------------- history packing
-    wire [127:0] hist_packed;
-    assign hist_packed = {
-        hist[15], hist[14], hist[13], hist[12],
-        hist[11], hist[10], hist[9],  hist[8],
-        hist[7],  hist[6],  hist[5],  hist[4],
-        hist[3],  hist[2],  hist[1],  hist[0]
-    };
+    wire [8*HIST-1:0] hist_packed;
+    assign hist_packed = {hist[3], hist[2], hist[1], hist[0]};
 
     // ------------------------------------------------------------ rule units
     genvar gi;
@@ -141,14 +138,14 @@ module ws_monitor (
     always @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
             prev <= 8'h00;
-            for (hk = 0; hk < 16; hk = hk + 1) hist[hk] <= 8'h00;
+            for (hk = 0; hk < HIST; hk = hk + 1) hist[hk] <= 8'h00;
             chain_stage <= 4'd0;
             fault <= 8'h00; halt_req <= 1'b0; fail_valid <= 1'b0;
             fail_rule <= 3'd0; fail_kind <= 3'd0; fail_cycle <= 16'd0;
             fail_trig_cycle <= 16'd0; fail_pins <= 8'd0;
         end else if (ena) begin
             fail_valid <= 1'b0;
-            if (rule_we)
+            if (rule_we && rule_idx < RULE_COUNT)
                 rule_mem[rule_idx][rule_wsel*24 +: 24] <= rule_data;
             if (mon_clr)
                 fault <= 8'h00;
@@ -173,8 +170,8 @@ module ws_monitor (
 
             chain_stage <= next_chain;
             prev <= pins;
-            for (hk = 0; hk < 15; hk = hk + 1) hist[hk] <= hist[hk + 1];
-            hist[15] <= pins;
+            for (hk = 0; hk < HIST-1; hk = hk + 1) hist[hk] <= hist[hk + 1];
+            hist[HIST-1] <= pins;
         end
     end
 

@@ -11,9 +11,12 @@ its output-enable bit is set:
 * push-pull: the pad is driven to ``out_shadow``;
 * open-drain: a 0 drives the pad low, a 1 releases it to the external level.
 
-``pins_sync`` is the registered pad value.  ``IN`` and ``WAITP`` read
-``pins_sync`` (one cycle of latency).  The monitor watches ``pins_wire`` so that
-edge timestamps are not delayed by the input synchroniser.
+``pins_sync`` is what the core and the monitor actually see.  Pins the chip
+drives come straight from its own output registers.  Externally driven values
+(inputs, and released open-drain pins) pass through a two-flop synchroniser,
+so they are seen two core steps late.  The synchroniser shifts only on steps
+the core executes (and during reset), which keeps a run deterministic per
+step.  ``IN``, ``WAITP`` and every monitor rule read ``pins_sync``.
 """
 
 from __future__ import annotations
@@ -93,8 +96,8 @@ class Rule:
             raise ValueError(f"bad mode {self.mode!r}")
         if self.exp_pol not in ("low", "high", "rise", "fall", "change", "stable"):
             raise ValueError(f"bad exp_pol {self.exp_pol!r}")
-        if self.pre_delay > 15:
-            raise ValueError("pre_delay exceeds 4 bits")
+        if self.pre_delay > 3:
+            raise ValueError("pre_delay exceeds 3 (4-cycle pin history)")
 
 
 @dataclass
@@ -170,7 +173,7 @@ class Machine:
         rules: Sequence[Rule] = (),
         *,
         clock_hz: int = 50_000_000,
-        history_depth: int = 16,
+        history_depth: int = 4,
     ) -> None:
         self.program = program if isinstance(program, isa.Program) else isa.Program(list(program))
         self.pins = list(pins)
@@ -213,9 +216,12 @@ class Machine:
             if pin.mode in ("in", "io"):
                 self.external |= (pin.idle & 1) << pin.index
         self.pins_wire = self._compute_wire()
-        self.pins_sync = self.pins_wire
-        self.prev_wire = self.pins_wire
-        self.history: list[int] = [self.pins_wire] * self.history_depth
+        # Two-flop input synchroniser; filled with the pad value during reset.
+        self.ext_s1 = self.external
+        self.ext_s2 = self.external
+        self.pins_sync = self._compute_wire(self.ext_s2)
+        self.prev_wire = self.pins_sync
+        self.history: list[int] = [self.pins_sync] * self.history_depth
         self.rule_state = [RuleState() for _ in self.rules]
         self.chain_stage = 0
         self.chain_length = max(
@@ -230,11 +236,13 @@ class Machine:
         self._trace_kind = 0
 
     # ------------------------------------------------------------------ pins
-    def _compute_wire(self) -> int:
+    def _compute_wire(self, external: int | None = None) -> int:
+        if external is None:
+            external = self.external
         wire = 0
         for pin in self.pins:
             i = pin.index
-            ext = (self.external >> i) & 1
+            ext = (external >> i) & 1
             if (self.oe >> i) & 1:
                 if (self.od >> i) & 1:
                     value = 0 if ((self.out_shadow >> i) & 1) == 0 else ext
@@ -245,18 +253,26 @@ class Machine:
             wire |= value << i
         return wire
 
+    def _external_changed(self) -> None:
+        self.pins_wire = self._compute_wire()
+        if self.cycle == 0:
+            # Before the first step the pads are held through reset, which
+            # fills the synchroniser with their value.
+            self.ext_s1 = self.ext_s2 = self.external
+            self.pins_sync = self._compute_wire(self.ext_s2)
+            self.prev_wire = self.pins_sync
+            self.history = [self.pins_sync] * self.history_depth
+
     def set_external(self, value: int) -> None:
         self.external = value & 0xFF
-        self.pins_wire = self._compute_wire()
-        self.pins_sync = self.pins_wire
+        self._external_changed()
 
     def set_pin(self, pin: int, value: int) -> None:
         if value:
             self.external |= 1 << pin
         else:
             self.external &= ~(1 << pin)
-        self.pins_wire = self._compute_wire()
-        self.pins_sync = self.pins_wire
+        self._external_changed()
 
     # --------------------------------------------------------------- monitor
     def _level_ok(self, pins: int, mask: int, pol: str) -> bool:
@@ -290,13 +306,13 @@ class Machine:
                 name=rule.name,
                 cycle=self.cycle,
                 kind=kind,
-                pins=self.pins_wire,
+                pins=self.pins_sync,
                 expected=expected,
                 trigger_cycle=trigger_cycle,
             )
         )
         self.events.append(
-            TraceEvent(self.cycle, self.pc, self.pins_wire, "mon", rule.index)
+            TraceEvent(self.cycle, self.pc, self.pins_sync, "mon", rule.index)
         )
         if rule.action == "halt":
             self.halted = True
@@ -615,7 +631,7 @@ class Machine:
         if self.halted:
             self.cycle += 1
             return
-        observed = self.pins_wire
+        observed = self.pins_sync
         self._monitor_step(self.prev_wire, observed)
         self.prev_wire = observed
         self.history.append(observed)
@@ -645,9 +661,12 @@ class Machine:
                 pass
 
         self.cycle += 1
+        # Synchroniser shift at the end of this step: s1 takes the pad value
+        # present during the step, s2 takes s1.
+        self.ext_s2, self.ext_s1 = self.ext_s1, self.external
         old_wire = self.pins_wire
         self.pins_wire = self._compute_wire()
-        self.pins_sync = self.pins_wire
+        self.pins_sync = self._compute_wire(self.ext_s2)
         if self.pins_wire != old_wire:
             changed = self.pins_wire ^ old_wire
             self.events.append(

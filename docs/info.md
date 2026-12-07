@@ -5,7 +5,7 @@ processor (WS-24) drives eight bidirectional protocol pins from firmware loaded
 over SPI, so the protocol it speaks is set by software, not by fixed logic.
 Every instruction takes one clock cycle except explicit delays and pin waits,
 so the firmware controls pin timing to the cycle. Pins can be push-pull or
-open-drain.
+open-drain. External pin inputs pass through a two-flop synchroniser.
 
 Two blocks watch the processor:
 
@@ -15,7 +15,7 @@ Two blocks watch the processor:
   host rebuilds every cycle the chip executed, including registers, flags and
   pins. The rebuilt run must also match the reference model, which checks the
   silicon against it.
-- **Contract monitor.** Eight programmable timing rules (edge within a window,
+- **Contract monitor.** Six programmable timing rules (edge within a window,
   level hold, level at end) check the pins every cycle and latch the first
   violation. The host can lock the monitor so firmware cannot disable it or
   clear a fault.
