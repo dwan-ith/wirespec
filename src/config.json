@@ -20,8 +20,12 @@
   "CLOCK_PERIOD": 20,
 
   "//": "Hold slack margin - Increase them in case you are getting hold violations.",
-  "PL_RESIZER_HOLD_SLACK_MARGIN": 0.1,
-  "GRT_RESIZER_HOLD_SLACK_MARGIN": 0.05,
+  "//": "WireSpec: lowered from 0.1/0.05.  Hold repair is already checked with 0.25 ns",
+  "//": "clock uncertainty and a 5% derate; the extra 0.1 ns margin flagged ~6,900",
+  "//": "memory flops (true worst hold slack about +0.03 ns) and its 7,150 delay buffers",
+  "//": "pushed placement to 78.8% and broke legalisation.  Signoff STA still checks hold.",
+  "PL_RESIZER_HOLD_SLACK_MARGIN": 0.02,
+  "GRT_RESIZER_HOLD_SLACK_MARGIN": 0.02,
 
   "//": "RUN_LINTER, LINTER_INCLUDE_PDK_MODELS - Disabling the linter is not recommended!",
   "RUN_LINTER": 1,
