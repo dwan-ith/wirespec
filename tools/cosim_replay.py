@@ -30,7 +30,7 @@ VVP = "~/opt/iverilog/usr/bin/vvp"
 SOURCES = ("tt_um_wirespec.v ws_core.v ws_mon_rule.v ws_monitor.v "
            "ws_host.v ws_rec.v")
 
-REC_DEPTH = 96
+REC_DEPTH = 64
 CTRL, WR_DATA = 0x6, 0x5
 RD_REC, RD_REC_STAT, RD_STATUS = 0x2 << 20, 0x4 << 20, 0x8 << 20
 SPI_CLOCKS = 4 + 48 * 8 + 6   # clocks per host transaction in tb_top

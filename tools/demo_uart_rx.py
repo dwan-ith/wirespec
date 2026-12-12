@@ -1,6 +1,6 @@
 """Demo: find a UART receive bug by stepping backwards through a silicon run.
 
-A device sends "Hardcaml" over UART to WireSpec, whose firmware receives
+A device sends "OCaml!" over UART to WireSpec, whose firmware receives
 it.  The firmware has a classic bug: after the start edge it waits a short,
 fixed time ("skip the edge") instead of half a bit, so it samples each bit
 just after its edge instead of in the middle.  Against a sender with an exact
@@ -44,7 +44,7 @@ from wirespec import isa  # noqa: E402
 from wirespec.timetravel import Timeline  # noqa: E402
 import cosim_replay as cr  # noqa: E402
 
-MESSAGE = b"Hardcaml"    # 8 bytes = 81 record packets, fits the 96-entry buffer
+MESSAGE = b"OCaml!"      # 6 bytes = 61 record packets, fits the 64-entry buffer
 BIT = 100            # core cycles per bit (500 kbaud at 50 MHz; short for simulation)
 GAP_BITS = 2         # idle line between bytes
 SYNC = 2             # input synchroniser latency, in core steps

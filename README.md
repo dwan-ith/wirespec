@@ -23,7 +23,7 @@ idea behind the `rr` debugger, in silicon.
 against an exact sender and returns garbage against a 3% slow one. The bytes
 it received never leave the chip, but the rebuilt run shows them. A reverse
 search from the first bad byte lands on the exact `IN` that read the wrong
-bit, and shows that it sampled 6 cycles *before* the sender's bit began.
+bit, and shows that it sampled 9 cycles *before* the sender's bit began.
 
 ```sh
 python tools/demo_uart_rx.py        # full chip RTL under Icarus; writes VCDs to build/
@@ -60,7 +60,7 @@ kind and trigger cycle.
 | Block | File | Role |
 |---|---|---|
 | Core | `src/ws_core.v` | 24-bit WS-24 ISA, 64x24 instruction memory, 8 registers, 16-bit cycle counter, 8-deep call stack |
-| Recorder | `src/ws_rec.v` | replay record: 32-bit packets for every external input the core consumes (96 entries in flip-flops; SRAM planned) |
+| Recorder | `src/ws_rec.v` | replay record: 32-bit packets for every external input the core consumes (64 entries in flip-flops; SRAM planned) |
 | Monitor | `src/ws_monitor.v` | 6 rules x 96 bits, edge/hold/end modes, 4-cycle pre-delay history, 12-bit windows, rule chaining |
 | Host | `src/ws_host.v` | SPI mode-0 command engine with streaming program/rule loads |
 | Top | `src/tt_um_wirespec.v` | Pads, open-drain handling, host SPI, status/fault outputs |
@@ -178,9 +178,11 @@ yowasp-yosys tools/synth_top.ys
   entirely on pin-input paths, because the pins were not synchronised. That is
   now fixed with a two-flop synchroniser. A 128-packet record then failed
   placement: nearly every memory flop needs a hold-delay buffer, which took
-  utilisation to 78%. The run with a 96-packet record is in progress.
+  utilisation to 78%. At 96 packets it routed with zero DRC violations, but
+  routing took 3h46m and the job hit GitHub's 6-hour limit. The run with a
+  64-packet record is in progress.
 - **Area.** The record buffer is the point of the chip, so it gets the area.
-  It grew from 32 to 96 packets, and the monitor went from 8 rules to 6 to pay
+  It grew from 32 to 64 packets, and the monitor went from 8 rules to 6 to pay
   for it. Instruction memory is 64 words: the frame compiler shares one
   deadline routine instead of inlining it, so the UART example went from 98
   words to 46.
