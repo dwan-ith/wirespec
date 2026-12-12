@@ -84,7 +84,7 @@ the record instead of from pins. It raises `Divergence` when:
 
 | Check | What it shows | Where |
 |---|---|---|
-| RTL replay exactness | The rebuilt state equals the RTL's real state on **every** cycle, with seeded random pin stimulus and mailbox writes during the run that the replay never sees. Covers `IN`, `HOST`, all three `WAITP` outcomes (immediate, after waiting, timeout), runs of more than 8191 cycles (`TIME` packets), and a full buffer (exact prefix). | `tools/cosim_replay.py`, `tests/test_cosim.py` |
+| RTL replay exactness | The rebuilt state equals the RTL's real state on **every** cycle, with seeded random pin stimulus and mailbox writes during the run that the replay never sees. Covers `IN`, `HOST`, all three `WAITP` outcomes (immediate, after waiting, timeout), runs of more than 8191 cycles (`TIME` packets), `DLYR` delays longer than 4095 cycles, and a full buffer (exact prefix). | `tools/cosim_replay.py`, `tests/test_cosim.py` |
 | Model replay exactness | The same property on the model, 8 seeds × 3 programs | `tests/test_replay.py` |
 | Fault detection | Each single corruption of a record (payload and `dt` bit flips, dropped packets) is caught, either as a divergence or as rebuilt state that differs from the run. 564 corruptions across 3 programs, none missed. | `tests/test_replay.py` |
 | Corrupted RTL record | Flipping one bit of a real record read back from the RTL is caught | `tests/test_cosim.py` |
@@ -103,6 +103,14 @@ the record instead of from pins. It raises `Divergence` when:
    matches the RTL.
 3. **Format hole.** An early fault-injection run found that flipping a
    reserved bit of a `WAIT` packet went unnoticed. Replay now rejects it.
+4. **`DLYR` truncated to 12 bits.** The RTL delay counter was 12 bits, so
+   `DLYR` with a register above 4095 ran short on silicon (24,000 cycles became
+   3,518). The model, the frame compiler and its Z3 timing proofs all assume a
+   16-bit delay. Every earlier test used short delays. The 1-Wire demo's 480 us
+   bus reset was the first long one, and the replay diverged on its first run
+   (record: presence read at cycle 7,024; program: 27,504). This time the RTL
+   was wrong: the counter is now 16 bits, and the `long_delays` replay program
+   in `tools/cosim_replay.py` fails on the old RTL and passes on the new.
 
 ## Known limits (honest list)
 

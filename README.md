@@ -19,14 +19,25 @@ idea behind the `rr` debugger, in silicon.
 
 ## See it work
 
+[docs/onewire.md](docs/onewire.md): **1-Wire, which the chip has no hardware
+for.** 45 words of firmware act as a 1-Wire master: open-drain bus reset,
+presence check, Read ROM. The firmware samples each read slot 25 µs after its
+own falling edge, though a device only has to hold a 0 for 15 µs. Against a
+device that holds a 0 for 45 µs it works. Against one that holds it for 18 µs
+it reads `ff ff ff ...`. The record alone (no logic analyser) shows the
+25.02 µs sample point, even on the run that passed. A reverse step goes from
+the bad bit to its `IN`, then back to the edge that opened the slot. On its
+first run, the demo also caught a real RTL bug: `DLYR` was truncated to 12
+bits on the chip.
+
 [docs/demo.md](docs/demo.md): a UART receiver with a classic bug. It passes
-against an exact sender and returns garbage against a 3% slow one. The bytes
-it received never leave the chip, but the rebuilt run shows them. A reverse
+against an exact sender and returns garbage against a 3% slow one. A reverse
 search from the first bad byte lands on the exact `IN` that read the wrong
 bit, and shows that it sampled 9 cycles *before* the sender's bit began.
 
 ```sh
-python tools/demo_uart_rx.py        # full chip RTL under Icarus; writes VCDs to build/
+python tools/demo_onewire.py        # full chip RTL under Icarus; writes VCDs to build/
+python tools/demo_uart_rx.py
 ```
 
 ## Why trust "every cycle"
@@ -34,13 +45,14 @@ python tools/demo_uart_rx.py        # full chip RTL under Icarus; writes VCDs to
 - **Exact against the RTL.** The record read back over SPI rebuilds the RTL's
   full state on *every* cycle. This holds under random pin stimulus and
   mailbox writes the replay never sees, across all `WAITP` outcomes, runs of
-  more than 8,191 cycles, and a full buffer.
+  more than 8,191 cycles, long `DLYR` delays, and a full buffer.
 - **Corruption is caught.** Each of 564 single-fault corruptions of a record
   (bit flips, dropped packets) is detected.
 - **It already found real bugs.** Replay compares full state where the older
-  co-simulation compared only pins. It found two mismatches between the RTL
-  and the reference model that the older co-simulation missed (`ADDI` carry,
-  `WAITP` retire cycle) and a hole in the packet format.
+  co-simulation compared only pins. It found three mismatches between the RTL
+  and the reference model that the older co-simulation missed: `ADDI` carry,
+  the `WAITP` retire cycle, and a `DLYR` the chip ran short (12-bit counter;
+  found by the 1-Wire demo). It also found a hole in the packet format.
 - **The monitor can't be silenced.** A host-owned lock means firmware cannot
   disable the on-chip contract monitor or clear its failures.
 
@@ -180,14 +192,16 @@ yowasp-yosys tools/synth_top.ys
   pin-input paths, now fixed with a two-flop synchroniser. A 128-packet record
   did not place: nearly every memory flop needs a hold-delay buffer, which took
   utilisation to 78%. At 96 packets it routed cleanly but too slowly for CI's
-  6-hour limit. 64 packets builds in under 4 hours.
+  6-hour limit. 64 packets builds in under 4 hours. Since that green build,
+  the core's delay counter went from 12 to 16 bits (the `DLYR` bug above,
+  4 flops); the build with that change is in progress.
 - **Area.** The record buffer is the point of the chip, so it gets the area.
   It grew from 32 to 64 packets, and the monitor went from 8 rules to 6 to pay
   for it. Instruction memory is 64 words: the frame compiler shares one
   deadline routine instead of inlining it, so the UART example went from 98
   words to 46.
-- **Tests.** `WIRESPEC_RTL=1 python -m pytest`: 87 passed, 1 skipped (a
-  long replay case runs at one seed only). The cocotb Tiny Tapeout harness
+- **Tests.** `WIRESPEC_RTL=1 python -m pytest`: 95 passed, 2 skipped (two
+  long replay cases run at one seed only). The cocotb Tiny Tapeout harness
   passes.
 - **Next.** SRAM for the record and instruction memory, periodic checkpoints
   so the record can wrap, and gate-level replay.

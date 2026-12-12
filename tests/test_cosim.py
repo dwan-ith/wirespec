@@ -67,11 +67,11 @@ sys.path.insert(0, str(ROOT / "tools"))
 
 
 @pytest.mark.parametrize("seed", [1, 5])
-@pytest.mark.parametrize("name", ["inputs", "waits", "idle", "overflow"])
+@pytest.mark.parametrize("name", ["inputs", "waits", "idle", "long_delays", "overflow"])
 def test_replay_is_exact_against_rtl(name, seed):
     import cosim_replay
 
-    if name == "idle" and seed != 1:
+    if name in ("idle", "long_delays") and seed != 1:
         pytest.skip("long run; one seed is enough")
     out = cosim_replay.run_case(name, seed)
     assert out.ok, (out.divergence, out.mismatches)
@@ -117,3 +117,15 @@ def test_uart_rx_time_travel_demo_on_rtl():
                           capture_output=True, text=True, timeout=1800)
     assert proc.returncode == 0, proc.stdout[-3000:] + proc.stderr[-2000:]
     assert "read the wrong bit" in proc.stdout
+
+
+def test_onewire_time_travel_demo_on_rtl():
+    """1-Wire, a protocol the chip has no hardware for: the late-sampling master
+    passes against a 45 us device, fails against an 18 us one, and the fixed
+    master passes; the record alone shows the sample point (25 us vs 13 us)."""
+    proc = subprocess.run([sys.executable, "tools/demo_onewire.py"], cwd=ROOT,
+                          capture_output=True, text=True, timeout=1800)
+    assert proc.returncode == 0, proc.stdout[-3000:] + proc.stderr[-2000:]
+    assert "read the wrong bit" in proc.stdout
+    assert "25.02 .. 25.02 us after the master's own falling edge" in proc.stdout
+    assert "13.02 .. 13.02 us after the master's own falling edge" in proc.stdout

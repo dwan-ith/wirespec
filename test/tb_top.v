@@ -47,7 +47,7 @@ module tb_top;
     always @(posedge clk) begin
         if (dump_state && step_next) begin
             #1;
-            $display("ST %0d %02x %04x %04x %04x %04x %04x %04x %04x %04x %0d %0d %02x %02x %02x %02x %0d %03x %0d",
+            $display("ST %0d %02x %04x %04x %04x %04x %04x %04x %04x %04x %0d %0d %02x %02x %02x %02x %0d %04x %0d",
                 dut.core.cycle, dut.pc,
                 dut.core.regs[0], dut.core.regs[1], dut.core.regs[2], dut.core.regs[3],
                 dut.core.regs[4], dut.core.regs[5], dut.core.regs[6], dut.core.regs[7],
@@ -97,6 +97,60 @@ module tb_top;
         end
     end
 
+    // 1-Wire device (+ow) on pin 0, standard speed at 50 cycles/us.  It
+    // reacts to the master: a low of >= 400 us is a bus reset, answered with a
+    // presence pulse 30 us after release for 120 us; write slots are sampled
+    // 30 us after the master's falling edge; after Read ROM (0x33) each
+    // master falling edge starts a read slot, and a 0 bit is held low for
+    // +ow_hold cycles from that edge (the spec allows 15-60 us).  Prints
+    // "OWM <t>" at each master falling edge and "OWD <t> <level>" when the
+    // device pulls or releases, with t counted in core steps.
+    reg         ow_en = 0, ow_go = 0, ow_low = 0, ow_mprev = 0, ow_armed = 0;
+    integer     ow_t = 0, ow_hold = 900, ow_state = 0, ow_fall = 0, ow_rel = 0;
+    integer     ow_pres = 0, ow_cnt = 0, ow_idx = 0;
+    reg  [7:0]  ow_cmd = 0;
+    reg  [63:0] ow_rom = 64'h7800000be1534a28;   // family 0x28, CRC8 valid
+    wire        ow_mlow = uio_oe[0] & ~uio_out[0];
+    always @(negedge clk) if (ow_en) begin
+        if (!ow_go && dut.ena_eff) ow_go = 1;
+        if (ow_go) begin
+            if (ow_mlow && !ow_mprev) begin
+                ow_fall = ow_t;
+                $display("OWM %0d", ow_t);
+                if (ow_state == 2) ow_armed = 1;
+                if (ow_state == 3 && ow_idx < 64) begin
+                    if (!ow_rom[ow_idx]) begin
+                        ow_low = 1; ow_rel = ow_t + ow_hold;
+                        $display("OWD %0d 0", ow_t);
+                    end
+                    ow_idx = ow_idx + 1;
+                end
+            end
+            if (!ow_mlow && ow_mprev && ow_t - ow_fall >= 20000) begin
+                ow_state = 1; ow_pres = ow_t + 1500;
+            end
+            if (ow_state == 1 && ow_t == ow_pres) begin
+                ow_low = 1; ow_rel = ow_t + 6000; ow_state = 2; ow_cnt = 0; ow_armed = 0;
+                $display("OWD %0d 0", ow_t);
+            end
+            if (ow_state == 2 && ow_armed && ow_t == ow_fall + 1500) begin
+                ow_cmd = {~ow_mlow, ow_cmd[7:1]};
+                ow_cnt = ow_cnt + 1; ow_armed = 0;
+                if (ow_cnt == 8) begin
+                    ow_state = (ow_cmd == 8'h33) ? 3 : 0; ow_idx = 0;
+                    $display("OWC %02x", ow_cmd);
+                end
+            end
+            if (ow_low && ow_t == ow_rel) begin
+                ow_low = 0;
+                $display("OWD %0d 1", ow_t);
+            end
+            external = (external & 8'hFE) | {7'b0, ~ow_low};
+            ow_mprev = ow_mlow;
+            ow_t = ow_t + 1;
+        end
+    end
+
     // Pin-trace stream for the independent decoders: every pad change while
     // the core is running, tagged with the core cycle.
     reg [7:0] trace_prev = 8'h00;
@@ -142,6 +196,10 @@ module tb_top;
         if (!$value$plusargs("seed=%d", stim_seed)) stim_seed = 1;
         if (!$value$plusargs("speriod=%d", stim_period)) stim_period = 0;
         if (!$value$plusargs("smask=%h", stim_mask)) stim_mask = 8'h00;
+        if ($test$plusargs("ow")) begin
+            ow_en = 1;
+            if (!$value$plusargs("ow_hold=%d", ow_hold)) ow_hold = 900;
+        end
         if ($test$plusargs("stim")) begin
             stim_file = 1;
             $readmemh("stim.hex", stim_ev);

@@ -45,7 +45,7 @@ module ws_core #(
     reg [15:0] regs [0:7];
     reg        z, c;
     reg [31:0] cycle;
-    reg [11:0] delay_left;
+    reg [15:0] delay_left;     // 16 bits: DLYR takes a full register
     reg        waiting;
     reg [7:0]  wait_mask, wait_value;
     reg [11:0] wait_timeout, wait_count;
@@ -178,8 +178,8 @@ module ws_core #(
                         `OP_CLR1:  out_shadow <= out_shadow & ~imm[7:0];
                         `OP_TOG1:  out_shadow <= out_shadow ^ imm[7:0];
                         `OP_IN:    regs[rd] <= {8'b0, pins_sync};
-                        `OP_DLYI:  delay_left <= (imm == 0) ? 12'd0 : (imm - 1);
-                        `OP_DLYR:  delay_left <= (a == 0) ? 12'd0 : (a[11:0] - 1);
+                        `OP_DLYI:  delay_left <= (imm == 0) ? 16'd0 : {4'd0, imm - 12'd1};
+                        `OP_DLYR:  delay_left <= (a == 0) ? 16'd0 : (a - 16'd1);
                         `OP_TIME:  regs[rd] <= cycle[15:0];
                         `OP_WAITP: begin
                             wait_mask <= a[7:0];
