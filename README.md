@@ -173,14 +173,14 @@ yowasp-yosys tools/synth_top.ys
 
 ## Status
 
-- **Build.** At 8x4, an earlier version placed, routed, and passed DRC, LVS
-  and antenna checks, but missed setup timing at the slow corner (-0.15 ns),
-  entirely on pin-input paths, because the pins were not synchronised. That is
-  now fixed with a two-flop synchroniser. A 128-packet record then failed
-  placement: nearly every memory flop needs a hold-delay buffer, which took
-  utilisation to 78%. At 96 packets it routed with zero DRC violations, but
-  routing took 3h46m and the job hit GitHub's 6-hour limit. The run with a
-  64-packet record is in progress.
+- **Build: green.** At 8x4 the full design hardens: GDS (place, route, timing
+  signoff at all three corners), Tiny Tapeout precheck, and the gate-level
+  cocotb test on the hardened netlist all pass. Getting there: an earlier
+  version missed setup at the slow corner (-0.15 ns) on unsynchronised
+  pin-input paths, now fixed with a two-flop synchroniser. A 128-packet record
+  did not place: nearly every memory flop needs a hold-delay buffer, which took
+  utilisation to 78%. At 96 packets it routed cleanly but too slowly for CI's
+  6-hour limit. 64 packets builds in under 4 hours.
 - **Area.** The record buffer is the point of the chip, so it gets the area.
   It grew from 32 to 64 packets, and the monitor went from 8 rules to 6 to pay
   for it. Instruction memory is 64 words: the frame compiler shares one
