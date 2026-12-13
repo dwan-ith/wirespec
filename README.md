@@ -194,7 +194,10 @@ yowasp-yosys tools/synth_top.ys
   utilisation to 78%. At 96 packets it routed cleanly but too slowly for CI's
   6-hour limit. 64 packets builds in under 4 hours. Since that green build,
   the core's delay counter went from 12 to 16 bits (the `DLYR` bug above,
-  4 flops); the build with that change is in progress.
+  4 flops). That build routed and passed DRC and LVS but missed setup at the
+  slow corner (-1.39 ns): the green build had only +0.45 ns of slack on the
+  core's single-cycle path, and post-route timing repair was off. It is now
+  on, with a 1 ns pre-route setup target; that build is in progress.
 - **Area.** The record buffer is the point of the chip, so it gets the area.
   It grew from 32 to 64 packets, and the monitor went from 8 rules to 6 to pay
   for it. Instruction memory is 64 words: the frame compiler shares one
