@@ -12,6 +12,12 @@
 // never overflows.  STOP is written once, when the core stops (HALT, a fault
 // or a monitor halt).  Recording starts at reset, so the starting state is
 // known, and stops when the buffer is full.
+//
+// All inputs pass through one register stage first, so the recorder runs one
+// cycle behind the core.  The packet stream is unchanged (every input,
+// including stop, is delayed together), but the core's decode and WAITP
+// compare no longer reach the buffer's write enables in the same cycle: that
+// path set the chip's critical timing.
 module ws_rec #(
     parameter DEPTH = 32,
     parameter AW = 5
@@ -39,19 +45,33 @@ module ws_rec #(
     reg        wr;
     reg [31:0] wdata;
 
+    // input register stage
+    reg        step_p, ev_p, stop_p;
+    reg [2:0]  kind_p;
+    reg [15:0] payload_p, stop_payload_p;
+    always @(posedge clk or negedge rst_n) begin
+        if (!rst_n) begin
+            step_p <= 1'b0; ev_p <= 1'b0; stop_p <= 1'b0;
+            kind_p <= 3'd0; payload_p <= 16'h0; stop_payload_p <= 16'h0;
+        end else if (ena) begin
+            step_p <= step; ev_p <= ev; stop_p <= stop;
+            kind_p <= kind; payload_p <= payload; stop_payload_p <= stop_payload;
+        end
+    end
+
     assign rd_data = mem[rd_addr];
 
     always @* begin
         wr = 1'b0;
         wdata = 32'h0;
-        if (step) begin
-            if (ev) begin
-                wr = 1'b1; wdata = {kind, dt, payload};
+        if (step_p) begin
+            if (ev_p) begin
+                wr = 1'b1; wdata = {kind_p, dt, payload_p};
             end else if (dt == DT_MAX) begin
                 wr = 1'b1; wdata = {3'd6, dt, 16'h0000};
             end
-        end else if (stop && !stop_q && !stopped) begin
-            wr = 1'b1; wdata = {3'd7, dt, stop_payload};
+        end else if (stop_p && !stop_q && !stopped) begin
+            wr = 1'b1; wdata = {3'd7, dt, stop_payload_p};
         end
     end
 
@@ -63,9 +83,9 @@ module ws_rec #(
         if (!rst_n) begin
             dt <= 13'd0; stop_q <= 1'b0; count <= 0; full <= 1'b0; stopped <= 1'b0;
         end else if (ena) begin
-            stop_q <= stop;
-            if (step) dt <= wr ? 13'd1 : dt + 13'd1;
-            if (wr && !step) stopped <= 1'b1;
+            stop_q <= stop_p;
+            if (step_p) dt <= wr ? 13'd1 : dt + 13'd1;
+            if (wr && !step_p) stopped <= 1'b1;
             if (wr) begin
                 if (count < DEPTH) count <= count + 1'b1;
                 else full <= 1'b1;

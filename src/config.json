@@ -26,14 +26,10 @@
   "PL_RESIZER_HOLD_SLACK_MARGIN": 0.02,
   "GRT_RESIZER_HOLD_SLACK_MARGIN": 0.02,
 
-  "//": "WireSpec: setup.  The core's single-cycle path (PC -> instruction memory ->",
-  "//": "decode -> register select -> compare -> next state) is ~19.5 ns at the slow",
-  "//": "corner.  Pre-route repair saw no violation at a 0.05 ns margin, and post-route",
-  "//": "repair is off by default, so one weak driver left the routed design at",
-  "//": "-1.39 ns.  Aim pre-route repair at 1 ns of slack and re-run design and timing",
-  "//": "repair after global routing, with real wire loads.",
-  "PL_RESIZER_SETUP_SLACK_MARGIN": 1.0,
-  "GRT_RESIZER_SETUP_SLACK_MARGIN": 0.5,
+  "//": "WireSpec: re-run design and timing repair after global routing, with real",
+  "//": "wire loads (off by default).  This cleared a -0.014 ns fast-corner hold",
+  "//": "violation.  It did not catch the slow-corner setup failure (-1.39 ns on the",
+  "//": "core -> recorder write path); that was fixed in the RTL (ws_rec.v).",
   "RUN_POST_GRT_DESIGN_REPAIR": 1,
   "RUN_POST_GRT_RESIZER_TIMING": 1,
 
