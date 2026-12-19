@@ -30,7 +30,7 @@ CTRL_RESET = 0x02
 CTRL_MON_CLEAR = 0x04
 CTRL_MON_LOCK = 0x10
 
-REC_DEPTH = 64          # record entries on the chip
+REC_DEPTH = 256         # record entries on the chip (two 256x16 SRAM macros)
 IMEM_WORDS = 64
 SPI_CLOCKS = 4 + 48 * 8 + 6   # chip clocks per transaction in test/tb_top.v
 

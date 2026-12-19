@@ -7,6 +7,7 @@ read_verilog -I src src/ws_monitor.v
 read_verilog -I src src/ws_core.v
 read_verilog -I src src/ws_host.v
 read_verilog -I src src/ws_rec.v
+read_verilog -I src src/sram_bb.v
 read_verilog -I src src/tt_um_wirespec.v
 hierarchy -top tt_um_wirespec
 synth -top tt_um_wirespec -noabc

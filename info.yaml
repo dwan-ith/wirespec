@@ -21,6 +21,7 @@ project:
     - "ws_monitor.v"
     - "ws_host.v"
     - "ws_rec.v"
+    - "sram_bb.v"
 
 # The pinout of your project. Leave unused pins blank. DO NOT delete or add any pins.
 pinout:

@@ -11,6 +11,7 @@ VERILOG_SOURCES += $(SRC_DIR)/ws_mon_rule.v
 VERILOG_SOURCES += $(SRC_DIR)/ws_monitor.v
 VERILOG_SOURCES += $(SRC_DIR)/ws_host.v
 VERILOG_SOURCES += $(SRC_DIR)/ws_rec.v
+COMPILE_ARGS += -DSIM -DFUNCTIONAL
 
 else
 
@@ -22,6 +23,10 @@ VERILOG_SOURCES += $(PDK_ROOT)/ihp-sg13cmos5l/libs.ref/sg13cmos5l_stdcell/verilo
 VERILOG_SOURCES += $(PWD)/gate_level_netlist.v
 
 endif
+
+# Behavioural model of the IHP SRAM macro (the record buffer), RTL and GL.
+VERILOG_SOURCES += $(PWD)/sram_model/RM_IHPSG13_1P_256x16_c2_bm_bist.v
+VERILOG_SOURCES += $(PWD)/sram_model/RM_IHPSG13_1P_core_behavioral_bm_bist.v
 
 COMPILE_ARGS += -I$(SRC_DIR)
 COMPILE_ARGS += -g2012

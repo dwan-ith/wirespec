@@ -64,10 +64,14 @@ module tt_um_wirespec #(
     wire        mon_clr_eff = (core_mon_clr & ~mon_lock) | host_mon_clr;
 
     // ---- replay recorder
-    localparam REC_DEPTH = 64;
-    localparam REC_AW = 6;
+    localparam REC_DEPTH = 256;
+    localparam REC_AW = 8;
     wire [9:0]  rec_raddr;
     wire [31:0] rec_rd;
+    wire        rec_rd_valid;
+    wire        sram_men, sram_wen, sram_ren;
+    wire [7:0]  sram_addr;
+    wire [31:0] sram_din, sram_dout;
     wire [REC_AW:0] rec_count;
     wire        rec_full, rec_stopped;
 
@@ -141,8 +145,28 @@ module tt_um_wirespec #(
         .clk(clk), .rst_n(rst_n_eff), .ena(ena),
         .step(ena_eff), .ev(core_rec_ev), .kind(core_rec_kind), .payload(core_rec_payload),
         .stop(all_stop), .stop_payload({pc, all_fault}),
-        .rd_addr(rec_raddr[REC_AW-1:0]), .rd_data(rec_rd),
+        .rd_addr(rec_raddr[REC_AW-1:0]), .rd_data(rec_rd), .rd_valid(rec_rd_valid),
+        .sram_men(sram_men), .sram_wen(sram_wen), .sram_ren(sram_ren),
+        .sram_addr(sram_addr), .sram_din(sram_din), .sram_dout(sram_dout),
         .count(rec_count), .full(rec_full), .stopped(rec_stopped)
+    );
+
+    // The record buffer: two IHP 256x16 SRAM macros side by side.  The
+    // instance names are referenced by MACROS and PDN_MACRO_CONNECTIONS in
+    // src/config.json.
+    RM_IHPSG13_1P_256x16_c2_bm_bist sram_lo (
+        .A_CLK(clk), .A_MEN(sram_men), .A_WEN(sram_wen), .A_REN(sram_ren),
+        .A_ADDR(sram_addr), .A_DIN(sram_din[15:0]), .A_DLY(1'b1),
+        .A_DOUT(sram_dout[15:0]), .A_BM(16'hFFFF),
+        .A_BIST_CLK(1'b0), .A_BIST_EN(1'b0), .A_BIST_MEN(1'b0), .A_BIST_WEN(1'b0),
+        .A_BIST_REN(1'b0), .A_BIST_ADDR(8'd0), .A_BIST_DIN(16'd0), .A_BIST_BM(16'd0)
+    );
+    RM_IHPSG13_1P_256x16_c2_bm_bist sram_hi (
+        .A_CLK(clk), .A_MEN(sram_men), .A_WEN(sram_wen), .A_REN(sram_ren),
+        .A_ADDR(sram_addr), .A_DIN(sram_din[31:16]), .A_DLY(1'b1),
+        .A_DOUT(sram_dout[31:16]), .A_BM(16'hFFFF),
+        .A_BIST_CLK(1'b0), .A_BIST_EN(1'b0), .A_BIST_MEN(1'b0), .A_BIST_WEN(1'b0),
+        .A_BIST_REN(1'b0), .A_BIST_ADDR(8'd0), .A_BIST_DIN(16'd0), .A_BIST_BM(16'd0)
     );
 
     ws_host host (
@@ -156,7 +180,7 @@ module tt_um_wirespec #(
         .run(run), .host_rst(host_rst), .mon_clr(host_mon_clr),
         .force_pins(force_pins), .force_en(force_en), .host_data(host_data),
         .mon_lock(mon_lock),
-        .rec_raddr(rec_raddr), .rec_rd_data(rec_rd),
+        .rec_raddr(rec_raddr), .rec_rd_data(rec_rd), .rec_rd_valid(rec_rd_valid),
         .rec_stat({rec_stopped, rec_full, 11'b0, {(11-REC_AW-1){1'b0}}, rec_count}),
         .status_in({all_fault, core_halted, run, mon_en_eff, rec_full,
                     11'b0, mon_lock}),

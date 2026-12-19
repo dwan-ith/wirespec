@@ -41,6 +41,50 @@
   "//": "https://tinytapeout.com/faq/#how-can-i-map-an-additional-external-clock-to-one-of-the-gpios",
   "CLOCK_PORT": "clk",
 
+  "//": "======== Record buffer: two IHP SRAM macros (RM_IHPSG13_1P_256x16_c2_bm_bist) ========",
+  "//": "Recipe from TinyTapeout/ttihp-cmos5l-sram-example.  Insert the Project.ExtendPowerStripes",
+  "//": "step (librelane_plugin_sram_pdn.py) after the PDN generator.",
+  "meta": {
+    "flow": "Classic",
+    "substituting_steps": { "+OpenROAD.GeneratePDN": "Project.ExtendPowerStripes" }
+  },
+
+  "//": "Both macros sit at the bottom left, flipped (FS) so their pins face up towards the logic.",
+  "//": "x = 3.36 + n * 11.24 um puts each macro's power columns under the PDN stripes; the second",
+  "//": "macro is n = 22 columns along (macro width 236.8 um).",
+  "MACROS": {
+    "RM_IHPSG13_1P_256x16_c2_bm_bist": {
+      "instances": {
+        "sram_lo": { "location": [3.36, 3.78], "orientation": "FS" },
+        "sram_hi": { "location": [250.64, 3.78], "orientation": "FS" }
+      },
+      "gds": ["pdk_dir::libs.ref/sg13cmos5l_sram/gds/RM_IHPSG13_1P_256x16_c2_bm_bist.gds"],
+      "lef": ["pdk_dir::libs.ref/sg13cmos5l_sram/lef/RM_IHPSG13_1P_256x16_c2_bm_bist.lef"],
+      "lib": {
+        "*_typ_*": ["pdk_dir::libs.ref/sg13cmos5l_sram/lib/RM_IHPSG13_1P_256x16_c2_bm_bist_typ_1p20V_25C.lib"],
+        "*_fast_*": ["pdk_dir::libs.ref/sg13cmos5l_sram/lib/RM_IHPSG13_1P_256x16_c2_bm_bist_fast_1p32V_m55C.lib"],
+        "*_slow_*": ["pdk_dir::libs.ref/sg13cmos5l_sram/lib/RM_IHPSG13_1P_256x16_c2_bm_bist_slow_1p08V_125C.lib"]
+      }
+    }
+  },
+
+  "PDN_MACRO_CONNECTIONS": [
+    "sram_lo VPWR VGND VDD! VSS!",
+    "sram_lo VPWR VGND VDDARRAY! VSS!",
+    "sram_hi VPWR VGND VDD! VSS!",
+    "sram_hi VPWR VGND VDDARRAY! VSS!"
+  ],
+
+  "//": "PDN: the macros are powered by ExtendPowerStripes, not pdngen (see src/pdn_cfg.tcl).",
+  "PDN_CFG": "dir::pdn_cfg.tcl",
+  "EXTEND_STRIPES_SRAM_ARRAY_EVERY_OTHER": true,
+  "ERROR_ON_PDN_VIOLATIONS": 0,
+
+  "//": "As in the example: Magic DRC flags the macro's internals and sees the stripes crossing its",
+  "//": "LEF obstruction as overlaps; the precheck runs the full KLayout DRC deck on the final GDS.",
+  "RUN_MAGIC_DRC": 0,
+  "ERROR_ON_ILLEGAL_OVERLAPS": 0,
+
   "//": "Configuration docs: https://librelane.readthedocs.io/en/latest/reference/configuration.html",
 
   "//": "!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!",
@@ -68,8 +112,12 @@
   "IO_PIN_H_LENGTH": 2,
   "IO_PIN_V_LENGTH": 2,
 
-  "PDN_VPITCH": 50.0,
+  "//": "PDN stripes matched to the SRAM's Metal4 power columns: 44.96 = 4 x 11.24 um column pitch,",
+  "//": "2.1 + 3.52 = 5.62 um from VPWR to VGND as in the macro, first VPWR stripe centred at 9.03 um.",
+  "PDN_VPITCH": 44.96,
   "PDN_VWIDTH": 2.1,
+  "PDN_VSPACING": 3.52,
+  "PDN_VOFFSET": 6.15,
 
   "//": "Clock",
   "RUN_CTS": 1,

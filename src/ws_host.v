@@ -8,6 +8,8 @@
 //                into the rule store (auto-increment)
 //   5 WR_DATA    arg[15:0]                        host mailbox read by HOST op
 //   2 RD_REC     arg[9:0] packet index, arg[15] 0 = low 16 bits, 1 = high 16
+//                (the record is SRAM: the word arrives a few clocks after the
+//                command, well before the first response bit is shifted out)
 //   4 RD_REC_STAT {stopped, full, 11'b0, count[10:0]}
 //   6 CTRL       arg[0] run, [1] reset, [2] monitor clear,
 //                [4] monitor lock (sticky until chip reset)
@@ -44,6 +46,7 @@ module ws_host (
     output reg         mon_lock,
     output wire [9:0]  rec_raddr,
     input  wire [31:0] rec_rd_data,
+    input  wire        rec_rd_valid,
     input  wire [23:0] rec_stat,
     input  wire [23:0] status_in,
     input  wire [15:0] cycle_in,
@@ -66,7 +69,9 @@ module ws_host (
 
     assign imem_raddr = cmd_in[6:0];
     assign rule_raddr = cmd_in[4:0];
-    assign rec_raddr = cmd_in[9:0];
+    reg [9:0] rec_raddr_q;
+    reg       rec_pend, rec_half;
+    assign rec_raddr = rec_raddr_q;
     assign miso = (bitcnt >= 6'd24 && bitcnt < 6'd48) ? resp[6'd47 - bitcnt] : 1'b0;
 
     always @(posedge clk or negedge rst_n) begin
@@ -74,6 +79,7 @@ module ws_host (
             sclk_s1 <= 0; sclk_s2 <= 0; cs_s1 <= 1; cs_s2 <= 1; mosi_s1 <= 0;
             shreg <= 0; resp <= 0; bitcnt <= 0; imem_cur <= 0; rule_ptr <= 0;
             remaining <= 0; mode <= 0;
+            rec_raddr_q <= 0; rec_pend <= 0; rec_half <= 0;
             imem_we <= 0; imem_addr <= 0; imem_wdata <= 0;
             rule_we <= 0; rule_idx <= 0; rule_wsel <= 0; rule_data <= 0;
             run <= 0; host_rst <= 0; mon_clr <= 0;
@@ -83,6 +89,11 @@ module ws_host (
             cs_s1 <= cs_n;    cs_s2 <= cs_s1;
             mosi_s1 <= mosi;
             imem_we <= 0; rule_we <= 0; host_rst <= 0;
+
+            if (rec_pend && rec_rd_valid) begin
+                resp <= rec_half ? {8'h00, rec_rd_data[31:16]} : {8'h00, rec_rd_data[15:0]};
+                rec_pend <= 1'b0;
+            end
 
             if (cs_s1) begin
                 bitcnt <= 0;
@@ -134,8 +145,12 @@ module ws_host (
                             default: ;
                         endcase
                         case (op)
-                            4'h2: resp <= cmd_in[15] ? {8'h00, rec_rd_data[31:16]}
-                                                     : {8'h00, rec_rd_data[15:0]};
+                            4'h2: begin
+                                resp <= 24'h0;
+                                rec_raddr_q <= cmd_in[9:0];
+                                rec_half <= cmd_in[15];
+                                rec_pend <= 1'b1;
+                            end
                             4'h4: resp <= rec_stat;
                             4'h8: resp <= status_in;
                             4'h9: resp <= imem_rdata;
@@ -145,6 +160,7 @@ module ws_host (
                         endcase
                     end
                 end else begin
+                    if (bitcnt >= 6'd24) rec_pend <= 1'b0;   // too late: shifting out
                     bitcnt <= bitcnt + 6'd1;
                 end
             end

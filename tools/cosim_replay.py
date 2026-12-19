@@ -105,7 +105,7 @@ PROGRAMS: dict[str, list[str]] = {
     # More inputs than the buffer holds: replay must stop cleanly at the end
     # of the record and still be exact up to there.
     "overflow": [
-        "li r3, 150",
+        f"li r3, {REC_DEPTH + 90}",     # more INs than the record holds
         "loop:",
         "in r1",
         "add r0, r1",
@@ -117,7 +117,8 @@ PROGRAMS: dict[str, list[str]] = {
 }
 
 # expected core cycles (rough) so the host keeps the chip clocked long enough
-BUDGET = {"inputs": 400, "waits": 6000, "idle": 37500, "long_delays": 80000, "overflow": 1800}
+BUDGET = {"inputs": 400, "waits": 6000, "idle": 37500, "long_delays": 80000,
+          "overflow": (REC_DEPTH + 90) * 11 + 200}
 
 
 @dataclass

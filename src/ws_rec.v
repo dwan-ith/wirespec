@@ -13,6 +13,12 @@
 // or a monitor halt).  Recording starts at reset, so the starting state is
 // known, and stops when the buffer is full.
 //
+// The buffer is two IHP 256x16 SRAM macros (instantiated in the top level so
+// their instance names are flat for the layout flow), driven entirely from
+// flops: a packet decided in cycle N is written at the clock edge after N+1.
+// The host reads through the same port, one word at a time, when no packet is
+// being written; rd_valid says rd_data holds the word at rd_addr.
+//
 // All inputs pass through one register stage first, so the recorder runs one
 // cycle behind the core.  The packet stream is unchanged (every input,
 // including stop, is delayed together), but the core's decode and WAITP
@@ -33,13 +39,20 @@ module ws_rec #(
     input  wire [15:0] stop_payload,
     input  wire [AW-1:0] rd_addr,
     output wire [31:0] rd_data,
+    output wire        rd_valid,
+    // SRAM port (both macros share the controls; lo = [15:0], hi = [31:16])
+    output reg         sram_men,
+    output reg         sram_wen,
+    output reg         sram_ren,
+    output reg  [AW-1:0] sram_addr,
+    output reg  [31:0] sram_din,
+    input  wire [31:0] sram_dout,
     output reg  [AW:0] count,
     output reg         full,
     output reg         stopped
 );
     localparam [12:0] DT_MAX = 13'h1FFF;
 
-    reg [31:0] mem [0:DEPTH-1];
     reg [12:0] dt;
     reg        stop_q;
     reg        wr;
@@ -59,7 +72,11 @@ module ws_rec #(
         end
     end
 
-    assign rd_data = mem[rd_addr];
+    // Which word sram_dout holds: the last address read, until it is rewritten.
+    reg [AW-1:0] dout_addr;
+    reg          dout_ok;
+    assign rd_data  = sram_dout;
+    assign rd_valid = dout_ok && dout_addr == rd_addr;
 
     always @* begin
         wr = 1'b0;
@@ -75,8 +92,26 @@ module ws_rec #(
         end
     end
 
-    always @(posedge clk) begin
-        if (ena && wr && count < DEPTH) mem[count[AW-1:0]] <= wdata;
+    wire do_write = wr && count < DEPTH;
+    wire do_read  = !do_write && !rd_valid;
+    always @(posedge clk or negedge rst_n) begin
+        if (!rst_n) begin
+            sram_men <= 1'b0; sram_wen <= 1'b0; sram_ren <= 1'b0;
+            sram_addr <= {AW{1'b0}}; sram_din <= 32'h0;
+            dout_addr <= {AW{1'b0}}; dout_ok <= 1'b0;
+        end else if (ena) begin
+            // what the SRAM does at this edge (it samples last cycle's flops)
+            if (sram_men && sram_wen && sram_addr == dout_addr) dout_ok <= 1'b0;
+            if (sram_men && sram_ren) begin
+                dout_addr <= sram_addr; dout_ok <= 1'b1;
+            end
+            // what it does at the next edge
+            sram_men  <= do_write | do_read;
+            sram_wen  <= do_write;
+            sram_ren  <= do_read;
+            sram_addr <= do_write ? count[AW-1:0] : rd_addr;
+            if (do_write) sram_din <= wdata;
+        end
     end
 
     always @(posedge clk or negedge rst_n) begin

@@ -23,8 +23,13 @@ ROOT = Path(__file__).resolve().parents[1]
 TEST = ROOT / "test"
 
 # Full-chip sources, in the order the testbenches expect.
+# Paths with a "/" are relative to test/; the IHP SRAM behavioural model
+# backs the record buffer.
 TOP_SOURCES = ["tt_um_wirespec.v", "ws_core.v", "ws_mon_rule.v", "ws_monitor.v",
-               "ws_host.v", "ws_rec.v"]
+               "ws_host.v", "ws_rec.v",
+               "sram_model/RM_IHPSG13_1P_256x16_c2_bm_bist.v",
+               "sram_model/RM_IHPSG13_1P_core_behavioral_bm_bist.v"]
+DEFINES = ["-DWS_SIM", "-DSIM", "-DFUNCTIONAL"]
 
 
 def _native() -> tuple[str, str] | None:
@@ -55,13 +60,13 @@ def run(tb: str, sources: list[str], plusargs: list[str] | None = None,
     Raises RuntimeError if compilation or simulation fails.
     """
     plusargs = plusargs or []
-    srcs = [f"../src/{s}" for s in sources]
+    srcs = [s if "/" in s else f"../src/{s}" for s in sources]
     native = _native()
     if native:
         iverilog, vvp = native
         with tempfile.TemporaryDirectory() as tmp:
             out = str(Path(tmp) / f"{name}.vvp")
-            comp = subprocess.run([iverilog, "-g2012", "-DWS_SIM", "-I", "../src", "-o", out, tb, *srcs],
+            comp = subprocess.run([iverilog, "-g2012", *DEFINES, "-I", "../src", "-o", out, tb, *srcs],
                                   cwd=TEST, capture_output=True, text=True)
             if comp.returncode != 0:
                 raise RuntimeError(comp.stderr or comp.stdout)
@@ -70,7 +75,7 @@ def run(tb: str, sources: list[str], plusargs: list[str] | None = None,
     elif _use_wsl():
         out = f"/tmp/wirespec_{name}_{os.getpid()}.vvp"
         cmd = (f"PATH=$HOME/opt/iverilog/usr/bin:$PATH; cd '{_wsl_path(TEST)}' && "
-               f"iverilog -g2012 -DWS_SIM -I ../src -o {out} {tb} {' '.join(srcs)} && "
+               f"iverilog -g2012 {' '.join(DEFINES)} -I ../src -o {out} {tb} {' '.join(srcs)} && "
                f"vvp -n {out} {' '.join(plusargs)}; rc=$?; rm -f {out}; exit $rc")
         distro = os.environ.get("WIRESPEC_WSL_DISTRO")
         args = ["wsl"] + (["-d", distro] if distro else []) + ["--exec", "bash", "-lc", cmd]
