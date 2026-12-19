@@ -264,57 +264,106 @@ class Assembler:
         return self.program
 
 
-def assemble(lines: Sequence[str]) -> Program:
-    """Assemble a simple one-instruction-per-line listing.
+class AsmError(ValueError):
+    """An assembly error, with the source line it came from."""
+
+
+def assemble(lines: Sequence[str] | str, source: str = "<asm>") -> Program:
+    """Assemble WS-24 assembly (one instruction per line).
 
     Accepted forms::
 
         label:
+        loop: tog1 0x01        # a label may share a line with an instruction
         li r0, 0x1234
-        setp 0x01
+        addi r3, -1            # ADDI takes -2048..4095 (sign-extended)
         jmp loop
+
+    Errors raise AsmError naming the line.
     """
+    if isinstance(lines, str):
+        lines = lines.splitlines()
     asm = Assembler()
-    for raw in lines:
-        line = raw.split("#", 1)[0].strip()
-        if not line:
-            continue
-        if line.endswith(":"):
-            asm.label(line[:-1].strip())
-            continue
-        parts = line.replace(",", " ").split()
-        mnemonic = parts[0].lower()
-        args = parts[1:]
-        if mnemonic not in NAME_OPS:
-            raise ValueError(f"unknown mnemonic {mnemonic}")
-        op = NAME_OPS[mnemonic]
 
-        def reg(text: str) -> int:
-            if not text.startswith("r"):
-                raise ValueError(f"expected register, got {text}")
-            return int(text[1:], 0)
+    def reg(text: str) -> int:
+        if not (text.startswith("r") and text[1:].isdigit() and int(text[1:]) < REG_COUNT):
+            raise ValueError(f"expected a register r0..r{REG_COUNT - 1}, got {text!r}")
+        return int(text[1:])
 
-        def num(text: str) -> int:
+    def num(text: str) -> int:
+        try:
             return int(text, 0)
+        except ValueError:
+            raise ValueError(f"expected a number, got {text!r}") from None
 
-        if op in (JMP, JZ, JNZ, JC, CALL):
-            asm.branch(op, args[0])
-        elif op == LI:
-            asm.emit(op, rd=reg(args[0]), imm=num(args[1]))
-        elif op in (MOV, ADD, SUB, AND, OR, XOR, CMP):
-            asm.emit(op, rd=reg(args[0]), rs=reg(args[1]))
-        elif op in (SHL, SHR):
-            asm.emit(op, rd=reg(args[0]), imm=num(args[1]))
-        elif op in (ADDI, ANDI, ORI):
-            asm.emit(op, rd=reg(args[0]), imm=num(args[1]))
-        elif op in (SETP, SETM, SETOD, SET1, CLR1, TOG1, EMIT, MON):
-            asm.emit(op, imm=num(args[0]))
-        elif op in (IN, DLYR, TIME, HOST, GETP):
-            asm.emit(op, rd=reg(args[0]))
-        elif op == DLYI:
-            asm.emit(op, imm=num(args[0]))
-        elif op == WAITP:
-            asm.emit(op, rd=reg(args[0]), rs=reg(args[1]), imm=num(args[2]))
-        else:
-            asm.emit(op)
-    return asm.finish()
+    def need(args: list[str], n: int, mnemonic: str) -> None:
+        if len(args) != n:
+            raise ValueError(f"{mnemonic} takes {n} operand(s), got {len(args)}")
+
+    for lineno, raw in enumerate(lines, 1):
+        line = raw.split("#", 1)[0].strip()
+        try:
+            while ":" in line:
+                name, line = line.split(":", 1)
+                name, line = name.strip(), line.strip()
+                if not name.isidentifier():
+                    raise ValueError(f"bad label {name!r}")
+                asm.label(name)
+            if not line:
+                continue
+            parts = line.replace(",", " ").split()
+            mnemonic = parts[0].lower()
+            args = parts[1:]
+            if mnemonic not in NAME_OPS:
+                raise ValueError(f"unknown mnemonic {mnemonic!r}")
+            op = NAME_OPS[mnemonic]
+            if op in (JMP, JZ, JNZ, JC, CALL):
+                need(args, 1, mnemonic)
+                asm.branch(op, args[0])
+            elif op == LI:
+                need(args, 2, mnemonic)
+                asm.emit(op, rd=reg(args[0]), imm=num(args[1]))
+            elif op in (MOV, ADD, SUB, AND, OR, XOR, CMP):
+                need(args, 2, mnemonic)
+                asm.emit(op, rd=reg(args[0]), rs=reg(args[1]))
+            elif op in (SHL, SHR):
+                need(args, 2, mnemonic)
+                n = num(args[1])
+                if not 0 <= n <= 15:
+                    raise ValueError(f"shift {n} out of range 0..15")
+                asm.emit(op, rd=reg(args[0]), imm=n)
+            elif op == ADDI:
+                need(args, 2, mnemonic)
+                n = num(args[1])
+                if not -2048 <= n <= 4095:
+                    raise ValueError(f"addi immediate {n} out of range -2048..4095")
+                asm.emit(op, rd=reg(args[0]), imm=n & 0xFFF)
+            elif op in (ANDI, ORI):
+                need(args, 2, mnemonic)
+                asm.emit(op, rd=reg(args[0]), imm=num(args[1]))
+            elif op in (SETP, SETM, SETOD, SET1, CLR1, TOG1, EMIT, MON):
+                need(args, 1, mnemonic)
+                n = num(args[0])
+                if not 0 <= n <= 0xFF:
+                    raise ValueError(f"{mnemonic} takes an 8-bit value, got {n}")
+                asm.emit(op, imm=n)
+            elif op in (IN, DLYR, TIME, HOST, GETP):
+                need(args, 1, mnemonic)
+                asm.emit(op, rd=reg(args[0]))
+            elif op == DLYI:
+                need(args, 1, mnemonic)
+                asm.emit(op, imm=num(args[0]))
+            elif op == WAITP:
+                need(args, 3, mnemonic)
+                asm.emit(op, rd=reg(args[0]), rs=reg(args[1]), imm=num(args[2]))
+            else:
+                need(args, 0, mnemonic)
+                asm.emit(op)
+        except (ValueError, TypeError) as exc:
+            raise AsmError(f"{source}:{lineno}: {exc}: {raw.strip()}") from None
+    try:
+        program = asm.finish()
+    except ValueError as exc:
+        raise AsmError(f"{source}: {exc}") from None
+    program.source = source
+    return program

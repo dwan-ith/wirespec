@@ -9,7 +9,6 @@ Usage: python tools/cosim_top.py examples/i2c_glitch.ws
 
 from __future__ import annotations
 
-import subprocess
 import sys
 from pathlib import Path
 
@@ -19,11 +18,9 @@ sys.path.insert(0, str(ROOT))
 from wirespec import compiler, monitor  # noqa: E402
 from wirespec.decoders import Waveform, decode_i2c, decode_spi, decode_uart  # noqa: E402
 from wirespec.model import Machine  # noqa: E402
+import sim  # noqa: E402
 
 TEST = ROOT / "test"
-WSL_ROOT = "/mnt/c/Users/aacer/Documents/JaneStreet-Fab"
-IVERILOG = "~/opt/iverilog/usr/bin/iverilog"
-VVP = "~/opt/iverilog/usr/bin/vvp"
 
 CTRL = 0x6
 RD_STATUS = 0x8 << 20
@@ -87,16 +84,7 @@ def idle_external(comp) -> int:
 def run_rtl(cmds, ext):
     lines = [f"{c & 0xFFFFFF:06x}" for c in cmds]
     (TEST / "host_cmds.hex").write_text("\n".join(lines) + "\n")
-    cmd = (
-        f"cd {WSL_ROOT}/test && {IVERILOG} -g2012 -DWS_SIM -I ../src -o /tmp/tb_top.out "
-        f"tb_top.v ../src/tt_um_wirespec.v ../src/ws_core.v ../src/ws_mon_rule.v "
-        f"../src/ws_monitor.v ../src/ws_host.v ../src/ws_rec.v && "
-        f"{VVP} /tmp/tb_top.out +ext={ext:02x}"
-    )
-    out = subprocess.run(["wsl", "-d", "Ubuntu", "--", "bash", "-lc", cmd],
-                         capture_output=True, text=True)
-    if out.returncode != 0:
-        raise RuntimeError(out.stderr or out.stdout)
+    out = sim.run("tb_top.v", sim.TOP_SOURCES, [f"+ext={ext:02x}"], "tb_top")
     resp: list[int] = []
     edges: list[tuple[int, int]] = []
     for line in out.stdout.splitlines():

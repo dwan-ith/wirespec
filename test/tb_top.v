@@ -151,6 +151,120 @@ module tb_top;
         end
     end
 
+    // I2C controller (+i2c) on pin 0 (SCL) and pin 1 (SDA), both open-drain,
+    // 100 kHz at 50 cycles/us.  One single-byte read from address byte
+    // +i2c_addr (default A1): START, address, ACK bit, 8 data bits, NACK,
+    // STOP.  It honours clock stretching (after releasing SCL it waits for
+    // the wire to go high).  During the byte phases it checks that SDA never
+    // changes while SCL is high, as a controller with bus-error detection
+    // does.  Prints "I2CE t" on such an error, "I2CN t" if the address is not
+    // acknowledged, "I2CR t byte" after the read, "I2CS t scl sda" when the
+    // chip's drive changes.  tools/demo_i2c.py has a Python twin.
+    reg        i2c_en = 0, i2c_mon = 0, i2c_err = 0, m_scl_low = 0, m_sda_low = 0;
+    reg        i2c_scl_p = 1, i2c_sda_p = 1, i2c_cs_p = 0, i2c_cd_p = 0, i2c_bit;
+    reg  [7:0] i2c_addr = 8'hA1, i2c_byte = 0;
+    integer    i2c_t = 0, i2c_h = 250, i2c_k;
+    wire       i2c_cscl = uio_oe[0] & ~uio_out[0];
+    wire       i2c_csda = uio_oe[1] & ~uio_out[1];
+    wire       i2c_scl = ~(i2c_cscl | m_scl_low);
+    wire       i2c_sda = ~(i2c_csda | m_sda_low);
+    task i2c_tick; begin
+        @(negedge clk);
+        if (i2c_mon && i2c_scl && i2c_scl_p && i2c_sda != i2c_sda_p && !i2c_err) begin
+            i2c_err = 1;
+            $display("I2CE %0d", i2c_t);
+        end
+        if (i2c_cscl != i2c_cs_p || i2c_csda != i2c_cd_p)
+            $display("I2CS %0d %0d %0d", i2c_t, ~i2c_cscl, ~i2c_csda);
+        i2c_scl_p = i2c_scl; i2c_sda_p = i2c_sda; i2c_cs_p = i2c_cscl; i2c_cd_p = i2c_csda;
+        external = (external & 8'hFC) | {6'b0, ~m_sda_low, ~m_scl_low};
+        i2c_t = i2c_t + 1;
+    end endtask
+    task i2c_wait(input integer n); integer w; begin
+        for (w = 0; w < n; w = w + 1) i2c_tick;
+    end endtask
+    task i2c_high; begin             // release SCL, wait out any stretching
+        m_scl_low = 0;
+        i2c_tick;
+        while (!i2c_scl) i2c_tick;
+    end endtask
+    task i2c_wbit(input bv); begin
+        m_sda_low = ~bv; i2c_wait(i2c_h);
+        i2c_high; i2c_wait(i2c_h);
+        m_scl_low = 1;
+    end endtask
+    task i2c_rbit(output bv); begin
+        m_sda_low = 0; i2c_wait(i2c_h);
+        i2c_high; i2c_wait(i2c_h / 2);
+        bv = i2c_sda; i2c_wait(i2c_h - i2c_h / 2);
+        m_scl_low = 1;
+    end endtask
+    initial begin : i2c_controller
+        #1;
+        if (i2c_en) begin
+            wait (dut.ena_eff === 1'b1);
+            i2c_wait(1000);
+            m_sda_low = 1; i2c_wait(i2c_h);          // START
+            m_scl_low = 1; i2c_mon = 1;
+            for (i2c_k = 7; i2c_k >= 0; i2c_k = i2c_k - 1) i2c_wbit(i2c_addr[i2c_k]);
+            i2c_rbit(i2c_bit);
+            if (i2c_bit) $display("I2CN %0d", i2c_t);
+            else begin
+                for (i2c_k = 7; i2c_k >= 0; i2c_k = i2c_k - 1) begin
+                    i2c_rbit(i2c_bit); i2c_byte[i2c_k] = i2c_bit;
+                end
+                i2c_wbit(1);                          // NACK: last byte
+                $display("I2CR %0d %02x", i2c_t, i2c_byte);
+            end
+            i2c_mon = 0;                              // STOP
+            m_sda_low = 1; i2c_wait(i2c_h);
+            i2c_high; i2c_wait(i2c_h);
+            m_sda_low = 0;
+            forever i2c_tick;
+        end
+    end
+
+    // SPI controller (+spi), mode 0, on pins 0 SCLK, 1 MOSI, 2 CS_N (chip
+    // inputs) and 3 MISO (chip output).  Half period +spi_half cycles
+    // (default 25: 1 MHz).  CS falls, then 16 clocks: command byte +spi_cmd
+    // (default 9F) out on MOSI, then a response byte in on MISO, sampled
+    // on each rising edge.  Prints "SPIR t byte" and "SPIO t level" when the
+    // chip's MISO changes.  tools/demo_spi.py has a Python twin.
+    reg        spi_en = 0, s_sclk = 0, s_mosi = 0, s_cs_n = 1, spi_mp = 1, spi_bit;
+    reg  [7:0] spi_cmd = 8'h9F, spi_rx = 0;
+    integer    spi_t = 0, spi_h = 25, spi_k;
+    task spi_tick; begin
+        @(negedge clk);
+        if (uio_out[3] != spi_mp) $display("SPIO %0d %0d", spi_t, uio_out[3]);
+        spi_mp = uio_out[3];
+        external = (external & 8'hF8) | {5'b0, s_cs_n, s_mosi, s_sclk};
+        spi_t = spi_t + 1;
+    end endtask
+    task spi_wait(input integer n); integer w; begin
+        for (w = 0; w < n; w = w + 1) spi_tick;
+    end endtask
+    initial begin : spi_controller
+        #1;
+        if (spi_en) begin
+            wait (dut.ena_eff === 1'b1);
+            spi_wait(500);
+            s_cs_n = 0; spi_wait(spi_h);
+            for (spi_k = 15; spi_k >= 0; spi_k = spi_k - 1) begin
+                s_mosi = (spi_k >= 8) ? spi_cmd[spi_k - 8] : 1'b0;
+                spi_wait(spi_h);
+                s_sclk = 1; spi_tick;
+                spi_bit = uio_out[3];
+                if (spi_k < 8) spi_rx[spi_k] = spi_bit;
+                spi_wait(spi_h - 1);
+                s_sclk = 0;
+            end
+            spi_wait(spi_h);
+            s_cs_n = 1;
+            $display("SPIR %0d %02x", spi_t, spi_rx);
+            forever spi_tick;
+        end
+    end
+
     // Pin-trace stream for the independent decoders: every pad change while
     // the core is running, tagged with the core cycle.
     reg [7:0] trace_prev = 8'h00;
@@ -199,6 +313,15 @@ module tb_top;
         if ($test$plusargs("ow")) begin
             ow_en = 1;
             if (!$value$plusargs("ow_hold=%d", ow_hold)) ow_hold = 900;
+        end
+        if ($test$plusargs("i2c")) begin
+            i2c_en = 1;
+            if (!$value$plusargs("i2c_addr=%h", i2c_addr)) i2c_addr = 8'hA1;
+        end
+        if ($test$plusargs("spi")) begin
+            spi_en = 1;
+            if (!$value$plusargs("spi_half=%d", spi_h)) spi_h = 25;
+            if (!$value$plusargs("spi_cmd=%h", spi_cmd)) spi_cmd = 8'h9F;
         end
         if ($test$plusargs("stim")) begin
             stim_file = 1;

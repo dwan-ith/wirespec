@@ -13,7 +13,6 @@ Usage: python tools/cosim_replay.py [program-name] [--seed N]
 from __future__ import annotations
 
 import argparse
-import subprocess
 import sys
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -21,19 +20,14 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from wirespec import isa, replay  # noqa: E402
+from wirespec import host, isa, replay  # noqa: E402
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import sim  # noqa: E402
 
 TEST = ROOT / "test"
-WSL_ROOT = "/mnt/c/Users/aacer/Documents/JaneStreet-Fab"
-IVERILOG = "~/opt/iverilog/usr/bin/iverilog"
-VVP = "~/opt/iverilog/usr/bin/vvp"
-SOURCES = ("tt_um_wirespec.v ws_core.v ws_mon_rule.v ws_monitor.v "
-           "ws_host.v ws_rec.v")
 
-REC_DEPTH = 64
-CTRL, WR_DATA = 0x6, 0x5
-RD_REC, RD_REC_STAT, RD_STATUS = 0x2 << 20, 0x4 << 20, 0x8 << 20
-SPI_CLOCKS = 4 + 48 * 8 + 6   # clocks per host transaction in tb_top
+REC_DEPTH = host.REC_DEPTH
 
 
 # --------------------------------------------------------------- programs
@@ -141,39 +135,14 @@ class Outcome:
         return not self.mismatches and not self.divergence and self.cycles > 0
 
 
-def build_commands(words: list[int], budget: int, host_values: list[int]) -> tuple[list[int], int]:
-    cmds = [CTRL << 20 | 0x2]
-    cmds.append(0x1 << 20 | (len(words) << 7))
-    cmds.extend(w & 0xFFFFFF for w in words)
-    cmds.append(WR_DATA << 20 | 0x1234)
-    cmds.append(CTRL << 20 | 0x1)
-    burns = budget // SPI_CLOCKS + 4
-    # spread mailbox writes through the run so HOST reads see changing data
-    for i in range(burns):
-        if host_values and i % 2 == 0:
-            cmds.append(WR_DATA << 20 | host_values[(i // 2) % len(host_values)])
-        else:
-            cmds.append(RD_STATUS)
-    stat = len(cmds)
-    cmds.append(RD_REC_STAT)
-    for i in range(REC_DEPTH):
-        cmds.append(RD_REC | i)
-        cmds.append(RD_REC | (1 << 15) | i)
-    return cmds, stat
+build_commands = host.build_commands
 
 
 def run_rtl(cmds: list[int], seed: int, smask: int, speriod: int) -> tuple[list[int], list[tuple]]:
     (TEST / "host_cmds.hex").write_text("\n".join(f"{c & 0xFFFFFF:06x}" for c in cmds) + "\n")
-    out_bin = f"/tmp/tb_replay_{seed}.out"
-    cmd = (
-        f"cd {WSL_ROOT}/test && {IVERILOG} -g2012 -DWS_SIM -I ../src -o {out_bin} tb_top.v "
-        + " ".join(f"../src/{f}" for f in SOURCES.split())
-        + f" && {VVP} {out_bin} +state +seed={seed} +smask={smask:02x} +speriod={speriod}"
-    )
-    proc = subprocess.run(["wsl", "-d", "Ubuntu", "--", "bash", "-lc", cmd],
-                          capture_output=True, text=True)
-    if proc.returncode != 0:
-        raise RuntimeError(proc.stderr or proc.stdout)
+    proc = sim.run("tb_top.v", sim.TOP_SOURCES,
+                   ["+state", f"+seed={seed}", f"+smask={smask:02x}", f"+speriod={speriod}"],
+                   f"tb_replay_{seed}")
     resp: list[int] = []
     states: list[tuple] = []
     for line in proc.stdout.splitlines():
@@ -192,16 +161,7 @@ def run_rtl(cmds: list[int], seed: int, smask: int, speriod: int) -> tuple[list[
     return resp, states
 
 
-def read_record(resp: list[int], stat_idx: int) -> tuple[list[int], dict]:
-    stat = resp[stat_idx]
-    count = stat & 0x7FF
-    info = {"count": count, "full": (stat >> 22) & 1, "stopped": (stat >> 23) & 1}
-    words = []
-    for i in range(min(count, REC_DEPTH)):
-        lo = resp[stat_idx + 1 + 2 * i] & 0xFFFF
-        hi = resp[stat_idx + 2 + 2 * i] & 0xFFFF
-        words.append((hi << 16) | lo)
-    return words, info
+read_record = host.read_record
 
 
 def compare(program: isa.Program, packets, rtl_states) -> Outcome:

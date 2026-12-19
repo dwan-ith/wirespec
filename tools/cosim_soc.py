@@ -5,7 +5,6 @@ Usage: python tools/cosim_soc.py examples/i2c_glitch.ws
 
 from __future__ import annotations
 
-import subprocess
 import sys
 from pathlib import Path
 
@@ -14,11 +13,9 @@ sys.path.insert(0, str(ROOT))
 
 from wirespec import isa, compiler, monitor  # noqa: E402
 from wirespec.model import Machine  # noqa: E402
+import sim  # noqa: E402
 
 TEST = ROOT / "test"
-WSL_ROOT = "/mnt/c/Users/aacer/Documents/JaneStreet-Fab"
-IVERILOG = "~/opt/iverilog/usr/bin/iverilog"
-VVP = "~/opt/iverilog/usr/bin/vvp"
 
 KIND = {"early": 0, "timeout": 1, "level": 2, "end": 3, "qual": 4, "pre": 5, "changed": 6}
 
@@ -39,16 +36,8 @@ def write_rules(path: Path, comp) -> None:
 
 
 def run_rtl(max_cycles: int, ext: int):
-    cmd = (
-        f"cd {WSL_ROOT}/test && {IVERILOG} -g2012 -DWS_SIM -I ../src -o /tmp/tb_soc.out "
-        f"tb_soc.v ../src/ws_soc.v ../src/ws_core.v ../src/ws_mon_rule.v "
-        f"../src/ws_monitor.v && "
-        f"{VVP} /tmp/tb_soc.out +max={max_cycles} +ext={ext:02x}"
-    )
-    out = subprocess.run(["wsl", "-d", "Ubuntu", "--", "bash", "-lc", cmd],
-                         capture_output=True, text=True)
-    if out.returncode != 0:
-        raise RuntimeError(out.stderr or out.stdout)
+    out = sim.run("tb_soc.v", ["ws_soc.v", "ws_core.v", "ws_mon_rule.v", "ws_monitor.v"],
+                  [f"+max={max_cycles}", f"+ext={ext:02x}"], "tb_soc")
     fails, halt = [], None
     for line in out.stdout.splitlines():
         p = line.split()

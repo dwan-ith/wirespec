@@ -196,3 +196,105 @@ async def test_protocols(dut):
             )
             assert "start" in [i.kind for i in items], f"{name}: no START recovered"
             assert fault & 0x4, f"{name}: monitor did not flag the glitch"
+
+
+# ---------------------------------------------------------------- replay
+# The replay record, end to end through the chip's ports.  A program that
+# branches and delays on what it reads runs against stimulus the test
+# drives independently; the host reads the record back over SPI, rebuilds
+# every cycle, and the rebuilt output pin must match what the chip (RTL or
+# gate-level netlist) actually drove, change for change.
+
+REPLAY_PROGRAM = """
+        setm 0x01
+        li r3, 12
+        li r5, 0x10
+loop:   in r1             # stimulus on pins 4..7
+        shr r1, 4
+        andi r1, 7
+        shl r1, 4
+        addi r1, 8
+        dlyr r1           # input-dependent delay
+        tog1 0x01
+        waitp r5, r5, 150 # pin 4 high, or time out
+        tog1 0x01
+        addi r3, -1
+        jnz loop
+        host r4
+        andi r4, 0x3f
+        addi r4, 1
+        dlyr r4           # mailbox-dependent delay
+        tog1 0x01
+        halt
+"""
+
+
+@cocotb.test()
+async def test_replay_record(dut):
+    from wirespec import host, isa
+    from wirespec.timetravel import Timeline
+
+    cocotb.start_soon(Clock(dut.clk, CLK_NS, unit="ns").start())
+    prog = isa.assemble(REPLAY_PROGRAM, "replay")
+    await reset_dut(dut, 0x00)
+    for cmd in host.load_commands(prog.words):
+        await spi_xfer(dut, cmd)
+    await spi_xfer(dut, host.cmd(host.WR_DATA, 0x0123))
+
+    state = {"on": True}
+    seen = []
+
+    async def stimulus():
+        x = 0x2D
+        while state["on"]:
+            x = (x * 1103515245 + 12345) & 0x7FFFFFFF
+            dut.external.value = (x >> 8) & 0xF0
+            await ClockCycles(dut.clk, 37 + (x >> 20) % 61)
+
+    async def watch():
+        prev, cycle = None, 0
+        while state["on"]:
+            await RisingEdge(dut.clk)
+            try:
+                v = (int(dut.uio_oe.value) & 1, int(dut.uio_out.value) & 1)
+            except ValueError:
+                v = None
+            if v is not None and v != prev:
+                seen.append((cycle, *v))
+                prev = v
+            cycle += 1
+
+    stim = cocotb.start_soon(stimulus())
+    mon = cocotb.start_soon(watch())
+    await spi_xfer(dut, host.cmd(host.CTRL, host.CTRL_RUN))
+    for _ in range(200):
+        st = host.parse_status(await spi_xfer(dut, host.cmd(host.RD_STATUS)))
+        if st["halted"]:
+            break
+    state["on"] = False
+    await stim
+    await mon
+    assert st["halted"], "core did not halt"
+
+    info = host.parse_rec_stat(await spi_xfer(dut, host.cmd(host.RD_REC_STAT)))
+    assert info["stopped"] and not info["full"], info
+    words = []
+    for i in range(info["count"]):
+        lo = await spi_xfer(dut, host.cmd(host.RD_REC, i))
+        hi = await spi_xfer(dut, host.cmd(host.RD_REC, (1 << 15) | i))
+        words.append(((hi & 0xFFFF) << 16) | (lo & 0xFFFF))
+
+    tl = Timeline.from_record(prog, words)
+    assert tl.result.stopped
+    rebuilt, prev = [], None
+    for s in range(tl.end):
+        v = (tl.at(s).oe & 1, tl.at(s).out_shadow & 1)
+        if v != prev:
+            rebuilt.append((s, *v))
+            prev = v
+    seen_after_reset = [e for e in seen if e[1]]          # from setm onwards
+    assert len(rebuilt) == len(seen_after_reset) > 20, (rebuilt, seen)
+    offset = seen_after_reset[0][0] - rebuilt[0][0]
+    assert [(c - offset, oe, o) for c, oe, o in seen_after_reset] == rebuilt
+    dut._log.info("replay: %d packets rebuilt %d cycles; %d output changes match "
+                  "the chip", len(words), tl.end, len(rebuilt))

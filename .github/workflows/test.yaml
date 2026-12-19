@@ -48,6 +48,11 @@ jobs:
           test -f results.xml
           ! grep -E '<(failure|error)' results.xml
 
+      - name: RTL co-simulation, replay and protocol demos (Icarus, no WSL)
+        env:
+          WIRESPEC_RTL: "1"
+        run: python -m pytest -q tests/test_cosim.py
+
       - name: Upload waveform and results
         if: always()
         uses: actions/upload-artifact@v4

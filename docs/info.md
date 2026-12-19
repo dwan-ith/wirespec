@@ -35,7 +35,11 @@ bits.
    firmware.
 5. Read `RD_STATUS` (`0x8`) for halt and fault bits, and `RD_REC_STAT` (`0x4`) /
    `RD_REC` (`0x2`) for the replay record. Then rebuild the run with
-   `wirespec.replay` in the repository.
+   `python -m wirespec replay` in the repository.
+
+`tools/rp2350/wirespec_loader.py` does steps 1, 2, 4 and 5 from the demo
+board's MicroPython. The instruction set, the toolchain and the full host
+command table are in `docs/isa.md` in the repository.
 
 `uo[1]` shows run, `uo[2]` a heartbeat, `uo[3]` any fault, and `uo[7:4]` the
 fault bits.

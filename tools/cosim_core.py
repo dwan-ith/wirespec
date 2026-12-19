@@ -5,7 +5,6 @@ Usage: python tools/cosim_core.py examples/spi_mode0.ws
 
 from __future__ import annotations
 
-import subprocess
 import sys
 from pathlib import Path
 
@@ -13,12 +12,10 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 from wirespec import compiler  # noqa: E402
+import sim  # noqa: E402
 from wirespec.model import Machine  # noqa: E402
 
 TEST = ROOT / "test"
-WSL_ROOT = "/mnt/c/Users/aacer/Documents/JaneStreet-Fab"
-IVERILOG = "~/opt/iverilog/usr/bin/iverilog"
-VVP = "~/opt/iverilog/usr/bin/vvp"
 
 
 def write_hex(path: Path, words, count=64) -> None:
@@ -27,17 +24,7 @@ def write_hex(path: Path, words, count=64) -> None:
 
 
 def run_rtl(max_cycles: int = 20000, ext: int = 0) -> list[tuple]:
-    cmd = (
-        f"cd {WSL_ROOT}/test && {IVERILOG} -g2012 -DWS_SIM -I ../src -o /tmp/tb_core.out "
-        f"tb_core.v ../src/ws_core.v && {VVP} /tmp/tb_core.out "
-        f"+max={max_cycles} +ext={ext:02x}"
-    )
-    out = subprocess.run(
-        ["wsl", "-d", "Ubuntu", "--", "bash", "-lc", cmd],
-        capture_output=True, text=True,
-    )
-    if out.returncode != 0:
-        raise RuntimeError(out.stderr or out.stdout)
+    out = sim.run("tb_core.v", ["ws_core.v"], [f"+max={max_cycles}", f"+ext={ext:02x}"], "tb_core")
     rows = []
     for line in out.stdout.splitlines():
         parts = line.split()

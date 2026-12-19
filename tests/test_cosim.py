@@ -8,7 +8,6 @@ Python model is the oracle; the RTL must agree cycle for cycle.
 from __future__ import annotations
 
 import os
-import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -17,9 +16,12 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 
+sys.path.insert(0, str(ROOT / "tools"))
+import sim  # noqa: E402
+
 pytestmark = pytest.mark.skipif(
-    os.environ.get("WIRESPEC_RTL") != "1" or shutil.which("wsl") is None,
-    reason="set WIRESPEC_RTL=1 with WSL + Icarus Verilog to run RTL co-sim",
+    os.environ.get("WIRESPEC_RTL") != "1" or not sim.available(),
+    reason="set WIRESPEC_RTL=1 with Icarus Verilog installed to run RTL co-sim",
 )
 
 CASES = [
@@ -129,3 +131,41 @@ def test_onewire_time_travel_demo_on_rtl():
     assert "read the wrong bit" in proc.stdout
     assert "25.02 .. 25.02 us after the master's own falling edge" in proc.stdout
     assert "13.02 .. 13.02 us after the master's own falling edge" in proc.stdout
+
+
+def test_i2c_target_demo_on_rtl():
+    """Post-freeze firmware on the frozen RTL: an I2C target with clock
+    stretching, and the stretch-release bug found by stepping back."""
+    import demo_i2c as demo
+    good = demo.run_rtl(False, demo.GOOD)
+    bad = demo.run_rtl(False, demo.BAD)
+    fixed = demo.run_rtl(True, demo.BAD)
+    nack = demo.run_rtl(True, demo.BAD, addr_byte=0x91)
+    for r, err in ((good, False), (bad, True), (fixed, False)):
+        assert len(r["words"]) <= 64
+        assert demo.address_received(r["timeline"], r["program"]) == 0xA1
+        assert r["ctl"]["byte"] in (demo.GOOD, demo.BAD)
+        assert (r["ctl"]["error"] is not None) is err
+        assert len(demo.stretches(r["timeline"])) == 1
+    assert nack["ctl"]["nack"] is not None
+    rel, mv = demo.sda_moves_after_release(bad["timeline"])
+    assert "set1 0x01" in bad["timeline"].instruction(rel)
+    assert "set1 0x02" in bad["timeline"].instruction(mv)
+    delta = bad["ctl"]["chip"][0][0] - demo.drive_changes(bad["timeline"])[0][0]
+    assert bad["ctl"]["error"] - delta == mv
+    assert demo.sda_moves_after_release(fixed["timeline"]) is None
+
+
+def test_spi_target_demo_on_rtl():
+    """Post-freeze firmware on the frozen RTL: a mode-0 SPI target, and the
+    late-MISO bug found by its timing in the record."""
+    import demo_spi as demo
+    cases = {(False, demo.SLOW): demo.ID, (False, demo.FAST): 0xDA, (True, demo.FAST): demo.ID}
+    for (fixed, half), want in cases.items():
+        r = demo.run_rtl(fixed, half)
+        assert len(r["words"]) <= 64
+        assert r["ctl"]["rx"] == want
+        assert demo.reply_byte(r["timeline"], r["program"]) == demo.ID
+        bits = demo.bit_timing(r["timeline"], r["program"])
+        assert (bits[0]["margin"] > 0) is (want == demo.ID)
+    assert demo.run_rtl(True, demo.SLOW, demo.READ_STATUS)["ctl"]["rx"] == demo.STATUS

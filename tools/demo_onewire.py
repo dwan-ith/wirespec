@@ -31,7 +31,6 @@ Usage: python tools/demo_onewire.py [--variant buggy|fixed|both]
 from __future__ import annotations
 
 import argparse
-import subprocess
 import sys
 from pathlib import Path
 
@@ -42,6 +41,7 @@ sys.path.insert(0, str(ROOT / "tools"))
 from wirespec import isa  # noqa: E402
 from wirespec.timetravel import Timeline  # noqa: E402
 import cosim_replay as cr  # noqa: E402
+import sim  # noqa: E402
 
 US = 50                       # core cycles per microsecond at 50 MHz
 ROM = bytes([0x28, 0x4A, 0x53, 0xE1, 0x0B, 0x00, 0x00, 0x78])   # family 0x28, CRC8 valid
@@ -176,16 +176,7 @@ def run_rtl(fixed: bool, hold: int) -> dict:
     budget = 480 * US + 480 * US + 8 * SLOT + 8 * NBYTES * SLOT + 2000
     cmds, stat_idx = cr.build_commands(program.words, budget, [])
     (cr.TEST / "host_cmds.hex").write_text("\n".join(f"{c & 0xFFFFFF:06x}" for c in cmds) + "\n")
-    out_bin = "/tmp/tb_demo_onewire.out"
-    cmd = (
-        f"cd {cr.WSL_ROOT}/test && {cr.IVERILOG} -g2012 -DWS_SIM -I ../src -o {out_bin} tb_top.v "
-        + " ".join(f"../src/{f}" for f in cr.SOURCES.split())
-        + f" && {cr.VVP} {out_bin} +ow +ow_hold={hold} +ext=01"
-    )
-    proc = subprocess.run(["wsl", "-d", "Ubuntu", "--", "bash", "-lc", cmd],
-                          capture_output=True, text=True)
-    if proc.returncode != 0:
-        raise RuntimeError(proc.stderr or proc.stdout)
+    proc = sim.run("tb_top.v", sim.TOP_SOURCES, ["+ow", f"+ow_hold={hold}", "+ext=01"], "tb_demo_onewire")
     resp, dev_log = [], []
     for line in proc.stdout.splitlines():
         p = line.split()

@@ -32,7 +32,6 @@ Usage: python tools/demo_uart_rx.py [--error -3.0] [--variant buggy|fixed|both]
 from __future__ import annotations
 
 import argparse
-import subprocess
 import sys
 from pathlib import Path
 
@@ -43,6 +42,7 @@ sys.path.insert(0, str(ROOT / "tools"))
 from wirespec import isa  # noqa: E402
 from wirespec.timetravel import Timeline  # noqa: E402
 import cosim_replay as cr  # noqa: E402
+import sim  # noqa: E402
 
 MESSAGE = b"OCaml!"      # 6 bytes = 61 record packets, fits the 64-entry buffer
 BIT = 100            # core cycles per bit (500 kbaud at 50 MHz; short for simulation)
@@ -113,16 +113,7 @@ def run(fixed: bool, error_pct: float) -> dict:
     budget = waveform[-1][0] + 4 * BIT
     cmds, stat_idx = cr.build_commands(program.words, budget, [])
     (cr.TEST / "host_cmds.hex").write_text("\n".join(f"{c & 0xFFFFFF:06x}" for c in cmds) + "\n")
-    out_bin = "/tmp/tb_demo_uart.out"
-    cmd = (
-        f"cd {cr.WSL_ROOT}/test && {cr.IVERILOG} -g2012 -DWS_SIM -I ../src -o {out_bin} tb_top.v "
-        + " ".join(f"../src/{f}" for f in cr.SOURCES.split())
-        + f" && {cr.VVP} {out_bin} +stim +ext=01 +smask=01"
-    )
-    proc = subprocess.run(["wsl", "-d", "Ubuntu", "--", "bash", "-lc", cmd],
-                          capture_output=True, text=True)
-    if proc.returncode != 0:
-        raise RuntimeError(proc.stderr or proc.stdout)
+    proc = sim.run("tb_top.v", sim.TOP_SOURCES, ["+stim", "+ext=01", "+smask=01"], "tb_demo_uart")
     resp = [int(p[2].replace("x", "0").replace("z", "0"), 16)
             for p in (line.split() for line in proc.stdout.splitlines()) if p and p[0] == "RESP"]
     words, info = cr.read_record(resp, stat_idx)
