@@ -12,7 +12,7 @@ from pathlib import Path
 
 import cocotb
 from cocotb.clock import Clock
-from cocotb.triggers import ClockCycles, RisingEdge, Timer
+from cocotb.triggers import ClockCycles, FallingEdge, RisingEdge, Timer
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
@@ -298,3 +298,38 @@ async def test_replay_record(dut):
     assert [(c - offset, oe, o) for c, oe, o in seen_after_reset] == rebuilt
     dut._log.info("replay: %d packets rebuilt %d cycles; %d output changes match "
                   "the chip", len(words), tl.end, len(rebuilt))
+
+
+# ------------------------------------------------------- low-speed USB
+# Firmware written after the hardware freeze (tools/demo_usb.py): the chip
+# answers an IN token with a DATA0 packet.  The host's waveform is applied at
+# the pads and the reply is decoded from them by wirespec/usb.py.
+
+@cocotb.test()
+async def test_usb_endpoint(dut):
+    sys.path.insert(0, str(ROOT / "tools"))
+    import demo_usb as demo
+    from wirespec import host, isa, usb
+
+    cocotb.start_soon(Clock(dut.clk, CLK_NS, unit="ns").start())
+    prog = isa.assemble(demo.firmware())
+    await reset_dut(dut, usb.J)
+    for cmd in host.load_commands(prog.words):
+        await spi_xfer(dut, cmd)
+    await spi_xfer(dut, host.cmd(host.CTRL, host.CTRL_RUN))
+
+    bus = demo.host()
+    events, pads = dict(bus["changes"]), []
+    for t in range(bus["marks"]["end"]):
+        await FallingEdge(dut.clk)
+        if t in events:
+            dut.external.value = events[t]
+        await Timer(1, unit="ns")
+        v = int(dut.uio_in.value) & 3
+        if not pads or pads[-1][1] != v:
+            pads.append((t, v))
+    got, turnaround = demo.reply(pads, bus["marks"])
+    assert got["pid"] == "DATA0" and got["data"] == demo.REPORT, got
+    assert 2 <= turnaround <= 6.5, turnaround
+    dut._log.info("usb: %s %s, CRC16 good, %.2f bit times after the token",
+                  got["pid"], got["data"].hex(" "), turnaround)

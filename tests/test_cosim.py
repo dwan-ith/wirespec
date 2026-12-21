@@ -169,3 +169,16 @@ def test_spi_target_demo_on_rtl():
         bits = demo.bit_timing(r["timeline"], r["program"])
         assert (bits[0]["margin"] > 0) is (want == demo.ID)
     assert demo.run_rtl(True, demo.SLOW, demo.READ_STATUS)["ctl"]["rx"] == demo.STATUS
+
+
+def test_usb_low_speed_endpoint_on_rtl():
+    """Post-freeze firmware on the frozen RTL: a low-speed USB endpoint answers
+    an IN token with a CRC-valid DATA0 inside the turnaround window, and the
+    record rebuilds the same pad drive the testbench saw."""
+    import demo_usb as demo
+    for error in (-1.5, 0.0, 1.5):
+        r = demo.run_rtl(error)
+        got, turnaround = demo.reply(r["pads"], r["host"]["marks"])
+        assert got["pid"] == "DATA0" and got["data"] == demo.REPORT
+        assert 2 <= turnaround <= 6.5
+        assert not r["info"]["full"]
