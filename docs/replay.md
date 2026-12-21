@@ -126,5 +126,6 @@ the record instead of from pins. It raises `Divergence` when:
 - Pins the firmware never reads are not in the record, because they cannot
   affect execution. (The older 32-entry edge-trace FIFO that captured them was
   removed to make room at 8x4; see the README status.)
-- Exactness is shown by simulation on the RTL, not yet on the gate-level
-  netlist and not yet formally.
+- Exactness is shown by simulation, not formally. The full state is compared
+  on the RTL; on the gate-level netlist only the output pin is compared, for
+  one program.
