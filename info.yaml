@@ -3,7 +3,7 @@ project:
   title:        "WireSpec"
   author:       "aacer"
   discord:      ""
-  description:  "Self-checking protocol emulator: firmware drives the pins, an inferred temporal contract monitor checks every frame (Jane Street protocol emulator competition)"
+  description:  "Protocol emulator that records what it reads, so any run can be rebuilt cycle by cycle and debugged backwards (Jane Street protocol emulator competition)"
   language:     "Verilog"
   clock_hz:     50000000
 

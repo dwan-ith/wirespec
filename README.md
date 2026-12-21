@@ -7,7 +7,8 @@ competition (Tiny Tapeout IHP SG13CMOS5L, 8x4 tiles, 50 MHz, top module
 
 WireSpec drives eight protocol pins from a small deterministic processor
 (WS-24) whose firmware is loaded over SPI. The protocol is whatever the
-firmware says: UART, SPI, I2C, or one the chip was never designed for.
+firmware says: UART, SPI, I2C, low-speed USB, or one the chip was never
+designed for.
 
 The core is fully deterministic: no interrupts, fixed instruction timing. So
 the only things that can make one run differ from another are the values it
@@ -24,8 +25,8 @@ write a program for it, see [docs/isa.md](docs/isa.md).
 **Status:** hardened and green at 8x4 tiles. Timing is met at all three
 sign-off corners (57.7 MHz at the slow corner against the 50 MHz target), and
 precheck and the gate-level test pass. The RTL is frozen at the tag
-`hw-freeze`. The I²C and SPI protocols below were written after the freeze,
-as firmware only.
+`hw-freeze`. The I²C, SPI and low-speed USB protocols below were written after
+the freeze, as firmware only.
 
 ## See it work
 
@@ -40,8 +41,10 @@ the bad bit to its `IN`, then back to the edge that opened the slot. On its
 first run, the demo also caught a real RTL bug: `DLYR` was truncated to 12
 bits on the chip.
 
-[docs/protocols.md](docs/protocols.md): **I²C and SPI targets written after
-the hardware freeze.** An I²C target at 0x50 ACKs its address, NACKs others,
+[docs/protocols.md](docs/protocols.md): **I²C and SPI targets and a low-speed
+USB endpoint, written after the hardware freeze.** The USB firmware, 63 words,
+answers an IN token with a CRC-valid DATA0 packet inside USB's turnaround
+window, on a chip with no USB hardware (one endpoint, no enumeration). An I²C target at 0x50 ACKs its address, NACKs others,
 and stretches the clock while it fetches the reply. Its bug, releasing SCL
 before setting SDA, puts a STOP condition in the middle of a byte, but only
 when bit 7 is 1. Stepping back from the controller's bus error lands on the
@@ -58,6 +61,7 @@ bit, and shows that it sampled 9 cycles *before* the sender's bit began.
 python tools/demo_onewire.py        # full chip RTL under Icarus; writes VCDs to build/
 python tools/demo_i2c.py
 python tools/demo_spi.py
+python tools/demo_usb.py
 python tools/demo_uart_rx.py
 ```
 
@@ -155,7 +159,7 @@ The project treats verification as a deliverable, not an afterthought.
 | Replay exactness | the record read back over SPI rebuilds the RTL's full state on every cycle under random black-box stimulus; every single-fault corruption of a record is detected | `tools/cosim_replay.py`, `tests/test_replay.py`, `tests/test_cosim.py` |
 | SMT contract check | inferred rules imply the required timing/ordering | `wirespec/certcheck.py`, `tests/test_cert.py` |
 | Tiny Tapeout CI | the same checks run through the real host SPI port under cocotb, plus a record/replay check | `test/tb.v`, `test/test.py` |
-| Post-freeze protocols | I²C and SPI targets, 1-Wire and UART RX: model leg against a Python twin, RTL leg against a Verilog bus model, every claim taken from the record | `tests/test_i2c.py`, `test_spi_target.py`, `test_onewire.py`, `test_cosim.py` |
+| Post-freeze protocols | I²C and SPI targets, USB endpoint, 1-Wire and UART RX: model leg against a Python twin, RTL leg against a Verilog bus model, claims checked from the record or the pads | `tests/test_i2c.py`, `test_spi_target.py`, `test_usb.py`, `test_onewire.py`, `test_cosim.py` |
 | Toolchain | assembler syntax and errors, CLI, host command stream, board loader framing | `tests/test_toolchain.py`, `test_loader.py` |
 | GDS hardening | LibreLane build, precheck and gate-level test of the hardened netlist | `.github/workflows/gds.yaml` |
 
@@ -163,7 +167,7 @@ Example results: `uart_tx` transmits `0x41`, `spi_mode0` transmits `0xA5`,
 `i2c_start_stop` produces START then STOP, and `i2c_glitch` is accepted by the
 decoders but correctly rejected by the monitor (fault bit 2).  The cocotb test
 loads all four examples over SPI and repeats those assertions on both the RTL
-and the hardened netlist, then runs the replay check.
+and the hardened netlist, then runs the replay check and the USB exchange.
 
 ## Repository layout
 
@@ -224,7 +228,7 @@ yowasp-yosys tools/synth_top.ys
 - **Area.** The record buffer is the point of the chip, so it gets the area.
   It grew from 32 to 64 packets, and the monitor went from 8 rules to 6 to pay
   for it.
-- **Tests.** `WIRESPEC_RTL=1 python -m pytest`: 128 passed, 2 skipped (two long replay cases run at one seed only). The cocotb Tiny
+- **Tests.** `WIRESPEC_RTL=1 python -m pytest`: 137 passed, 2 skipped (two long replay cases run at one seed only). The cocotb Tiny
   Tapeout harness passes on the RTL (protocols plus record/replay).
 - **Not yet done.** Nothing has run on silicon or a demo board. The record
   holds 64 packets (see the limits in the write-up). An SRAM record is
