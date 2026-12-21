@@ -9,10 +9,15 @@ LibreLane loads this file automatically, as it imports any librelane_plugin_*
 module from the directory it runs in (the repository root). The "meta" block
 in src/config.json runs the step right after OpenROAD.GeneratePDN.
 """
+import dataclasses
+import importlib.util
 import os
 from decimal import Decimal
 
 from librelane.config import Variable
+from librelane.flows import Flow
+from librelane.flows.classic import Classic
+from librelane.logging import info
 from librelane.steps import Step
 from librelane.steps.odb import OdbpyStep
 
@@ -43,3 +48,55 @@ class ExtendPowerStripes(OdbpyStep):
         if self.config["EXTEND_STRIPES_SRAM_ARRAY_EVERY_OTHER"]:
             cmd += ["--sram-array-every-other"]
         return cmd
+
+
+# LibreLane 3.1.0rc1 (tt-gds-action since 2026-12-08) reports a power stripe over
+# any macro obstruction as a short and stops at the IR-drop step.  The SRAM LEF has
+# an obstruction with no metal under it in the gap between the VDD! and VDDARRAY!
+# segments of each column, which our stripes cross on purpose.
+_spec = importlib.util.spec_from_file_location("trim_sram_lef", os.path.join(HERE, "trim_sram_lef.py"))
+trim_sram_lef = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(trim_sram_lef)
+
+
+@Flow.factory.register()
+class SramClassic(Classic):
+    """LibreLane's Classic flow, with every macro LEF that has an obstruction
+    standing in for a gap between two segments of a power pin column (the IHP
+    SRAMs' Metal4 band between VDD! and VDDARRAY!) replaced by a trimmed copy in
+    <run dir>/trimmed_lef/.  Select it with "flow": "SramClassic" in the config's
+    meta object; everything else is Classic, including meta.substituting_steps."""
+
+    def run(self, initial_state, **kwargs):
+        from librelane.common import Path
+
+        layer = self.config.get("EXTEND_STRIPES_LAYER") or "Metal4"
+        out_dir = os.path.join(self.run_dir, "trimmed_lef")
+        macros = dict(self.config.get("MACROS") or {})
+        changed = False
+        for name, macro in list(macros.items()):
+            lefs = []
+            for lef in macro.lef:
+                with open(lef) as f:
+                    text = f.read()
+                trimmed, report = trim_sram_lef.trim(text, layer)
+                if trimmed == text:
+                    lefs.append(lef)
+                    continue
+                os.makedirs(out_dir, exist_ok=True)
+                out = os.path.join(out_dir, os.path.basename(str(lef)))
+                with open(out, "w") as f:
+                    f.write(trimmed)
+                info(f"[SramClassic] {name}: {report[0].split(': ', 1)[1]}; using {out}")
+                for line in report[1:]:
+                    info(f"[SramClassic]     {line}")
+                lefs.append(Path(out))
+                changed = True
+            if changed:
+                macros[name] = dataclasses.replace(macro, lef=lefs)
+        if changed:
+            self.config = self.config.copy(MACROS=macros)
+            if getattr(self, "config_resolved_path", None):
+                with open(self.config_resolved_path, "w") as f:
+                    f.write(self.config.dumps())
+        return super().run(initial_state, **kwargs)
