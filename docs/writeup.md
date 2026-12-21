@@ -44,9 +44,10 @@ delays, and a full buffer ([`tools/cosim_replay.py`](../tools/cosim_replay.py)).
 hardened netlist (`test/test.py`, `test_replay_record`) loads an
 input-dependent program, drives independent stimulus, reads the record back
 over SPI, rebuilds the run, and requires the rebuilt output pin to match the
-netlist's actual output, change for change. *Status: passes on the RTL. The
-first gate-level run of this test is in the CI run for this commit. If it is
-not green there, this paragraph is wrong and will be corrected.*
+netlist's actual output, change for change. It passes on the
+RTL and on the hardened netlist: 26 packets rebuild 1,206 cycles, and all 26
+output changes match
+([CI run](https://github.com/dwan-ith/wirespec/actions/runs/50450004698)).
 
 **Corruption is caught.** Each of 564 single-fault corruptions of a record
 (bit flips, dropped packets) is detected rather than producing a different
