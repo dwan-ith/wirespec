@@ -25,6 +25,7 @@ side of the bus is a testbench model the replay never sees.
 | I²C (below) | target at 0x50 | 0 SCL, 1 SDA (open-drain) | 51 | 50 / 64 | ends a clock stretch before setting SDA: a STOP inside the byte |
 | SPI mode 0 (below) | target | 0 SCLK, 1 MOSI, 2 CS_N in; 3 MISO out | 40 / 42 | 43 / 64 | sets the first reply bit after the controller sampled it at 1.8 MHz |
 | Low-speed USB mouse (below) | complete device | 0 D−, 1 D+ | 252 + data | 256, then full | no planted bug; enumerates, and survives lost and corrupted packets |
+| 10BASE-T Ethernet (below) | station: ARP and ping | 0 in; 2, 3 out | 244 + data | 339, streamed | no planted bug; needs the shifters added after the freeze |
 | Low-speed USB, minimal (below) | device endpoint | 0 D−, 1 D+ | 63 | 55 / 64 | no planted bug; the record shows where in each bit it sampled |
 
 ## I²C target with clock stretching
@@ -129,6 +130,49 @@ pull-up on D− that marks a low-speed device. SET_CONFIGURATION is accepted but
 STALL, as are string descriptors. The record holds the first 256 inputs, about
 5,300 cycles: the bus reset and the start of the first SETUP.
 
+## 10BASE-T Ethernet: ARP and ping
+
+`python tools/demo_ethernet.py --rtl`
+
+The chip answers `ping` at 10 Mbit/s. It runs from a 40 MHz clock, so half a bit is exactly
+two cycles. This demo needs the bit [shifters](isa.md#shifters), which are not in the
+`hw-freeze` hardware. They only move bits; everything that makes it Ethernet
+is firmware:
+
+* **receive**: RX samples the line on every cycle into memory, four samples to a
+  bit. Afterwards the program goes through them, finds the preamble and start
+  delimiter, and undoes the Manchester code;
+* **bit recovery**: each bit is decided by a majority of its four samples, and
+  the edges seen steer an estimate of the phase through a 1/8 filter. The estimate moves
+  the sampling by a cycle when the clocks have drifted, and settles ties;
+* **CRC-32**, checked on receive and generated on send. It also finds where the
+  frame ends;
+* **ARP and ICMP echo** for its own MAC and IP address, by moving words inside
+  the received frame and fixing the ICMP checksum;
+* **send**: 32 cycles for each byte, in which the program looks up the Manchester code of
+  the next one. The frame ends with the 300 ns pulse, and a 100 ns link pulse
+  goes out every 16 ms while idle.
+
+```
+ARP reply: 64 bytes, CRC good, 1555 us after the request
+ping reply: 78 bytes, CRC good, 1875 us after the request
+RTL: the transmit pair is the same as the model on every cycle
+record: 339 packets streamed out, overflow 0; rebuilds every cycle
+```
+
+The PC at the other end is [`wirespec/ethernet.py`](../wirespec/ethernet.py). It
+decodes from edge times and checks the CRC with zlib. Over 1,500 pings with edges
+moved at random by up to 3, 8 or 12 ns, and clocks up to 200 ppm apart, 3 were lost.
+`tests/test_ethernet.py` also covers corrupted frames, frames for others, frames too
+long for the buffer, every kind of padding, and the checksum's carry.
+
+**Limits.** Frames up to 78 bytes, which is what Windows `ping` sends (Linux:
+`ping -s 32`); longer ones are ignored. It is deaf from the end of a request until its
+reply is out, about 2 ms, and does not look for collisions, so it needs a switch port. IP options and
+fragments are not handled. The pins cannot drive a cable: a board needs a
+transformer with a driver, and a line receiver with squelch. None of
+this has been tried on a real network.
+
 ## Low-speed USB, minimal endpoint
 
 `python tools/demo_usb.py`
@@ -171,8 +215,7 @@ recognise it: the address is a constant, the PID is always DATA0 (a real
 endpoint alternates DATA0 and DATA1), and the ACK is not checked. The mouse
 above does all of that. The reply
 runs at 1.515 Mbit/s, 1.0% fast, inside the ±1.5% low-speed allows. It was
-written for 64 words of instruction memory and uses 63. 10 Mbit
-Ethernet is out of reach: its half-bit is 2.5 cycles at 50 MHz.
+written for 64 words of instruction memory and uses 63.
 
 ## Limits
 

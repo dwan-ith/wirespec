@@ -21,6 +21,7 @@ reset, the only things that can make two runs differ are:
 |---|---|---|
 | pin samples | `IN` | `IN` packet: value + PC |
 | host mailbox | `HOST` | `HOST` packet: 16-bit data |
+| words from the receive shifter | `RX` | `RX` packet: the word, on the cycle it was taken |
 | when a pin wait ends, and whether it timed out | `WAITP` | `WAIT` packet: matched flag + PC, on the cycle it retired |
 | why and when the core stopped | `HALT`, fault, monitor halt | `STOP` packet: fault bits + PC |
 
@@ -33,10 +34,11 @@ process's nondeterministic inputs. Branch outcomes do not need to be recorded.
 Each packet is 32 bits:
 
 ```
-[31:29] kind      1 IN, 2 HOST, 3 WAIT, 6 TIME, 7 STOP
+[31:29] kind      1 IN, 2 HOST, 3 WAIT, 4 RX, 6 TIME, 7 STOP
 [28:16] dt        core cycles since the previous packet (13 bits)
 [15:0]  payload   IN   {pc[7:0], value[7:0]}
                   HOST data[15:0]
+                  RX   data[15:0]
                   WAIT {pc[7:0], 7'b0, matched}
                   STOP {pc[7:0], fault[7:0]}
 ```
@@ -55,6 +57,28 @@ Each packet is 32 bits:
 
 The encoder is defined in software (`wirespec.replay.encode`) and must produce
 exactly what `src/ws_rec.v` writes.
+
+## Live stream
+
+The buffer holds 256 packets. By default recording stops when it is full, and
+the host reads it over SPI afterwards. If the host sets `CTRL` bit 5 when it
+starts the core, the buffer becomes a FIFO instead and packets leave the chip
+while the program runs:
+
+| Pin | Signal |
+|---|---|
+| `uo[7:4]` | four bits of the packet, most significant nibble first |
+| `uo[2]` | strobe: data is valid from one clock before its rising edge to one after |
+
+A packet is eight nibbles of two clocks, and takes 18 or 19 clocks. A program can
+therefore run for any length of time and every cycle of it can be rebuilt, as
+long as it averages no more than one input per 19 cycles; the FIFO absorbs
+bursts of 256. If it does overflow, `full` is set and recording ends there, so
+the packets that came out never have a hole in them. While streaming, these
+pins do not show the heartbeat and fault bits.
+
+The receiving side on the demo board (a PIO program that samples on the strobe)
+is not written yet. In simulation the testbench plays that part.
 
 ## Host interface
 
@@ -85,6 +109,7 @@ the record instead of from pins. It raises `Divergence` when:
 | Check | What it shows | Where |
 |---|---|---|
 | RTL replay exactness | The rebuilt state equals the RTL's real state on **every** cycle, with seeded random pin stimulus and mailbox writes during the run that the replay never sees. Covers `IN`, `HOST`, all three `WAITP` outcomes (immediate, after waiting, timeout), runs of more than 8191 cycles (`TIME` packets), `DLYR` delays longer than 4095 cycles, and a full buffer (exact prefix). | `tools/cosim_replay.py`, `tests/test_cosim.py` |
+| Random programs | Programs over the whole instruction set, with random pins and mailbox writes, streamed live: the full state, both shifters included, matches on every cycle. One seed in three is hostile code that ends in faults. | `tools/fuzz_core.py`, `tests/test_cosim.py` |
 | Model replay exactness | The same property on the model, 8 seeds × 3 programs | `tests/test_replay.py` |
 | Fault detection | Each single corruption of a record (payload and `dt` bit flips, dropped packets) is caught, either as a divergence or as rebuilt state that differs from the run. 564 corruptions across 3 programs, none missed. | `tests/test_replay.py` |
 | Corrupted RTL record | Flipping one bit of a real record read back from the RTL is caught | `tests/test_cosim.py` |
@@ -111,18 +136,16 @@ the record instead of from pins. It raises `Divergence` when:
    (record: presence read at cycle 7,024; program: 27,504). This time the RTL
    was wrong: the counter is now 16 bits, and the `long_delays` replay program
    in `tools/cosim_replay.py` fails on the old RTL and passes on the new.
+5. **`SHL` zero flag.** The RTL compared the shifted value with zero before
+   cutting it to 16 bits, so a shift that pushed every set bit out left Z
+   clear. Random programs found it on the first run that lasted; the frozen
+   chip has this bug too.
 
 ## Known limits (honest list)
 
-- The buffer is 64 flip-flop entries, about 2K flops. Larger buffers did not fit
-  the build: nearly every memory flop needs a hold buffer, so each flop costs
-  twice. At 128 the chip did not place; at 96 it routed but too slowly for CI.
-  That is why SRAM, and checkpoints so the record can wrap, are next.
-  The monitor was cut from 8 rules to 6 to pay for it. The plan is an IHP SRAM
-  macro (256 to 1024 words); the interface does not change.
-- Recording runs from reset to full. There are no periodic state checkpoints
-  yet, so the buffer cannot wrap and keep only the most recent part of a run.
-  Adding checkpoints needs a register snapshot; that is the next design step.
+- Without the live stream, the buffer holds the first 256 packets of a run and
+  then stops. It cannot wrap and keep only the latest part: the program's data
+  memory is part of the state, so a checkpoint would have to include it.
 - Pins the firmware never reads are not in the record, because they cannot
   affect execution. (The older 32-entry edge-trace FIFO that captured them was
   removed to make room at 8x4; see the README status.)

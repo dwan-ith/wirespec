@@ -242,3 +242,16 @@ def test_random_programs_replay_exactly(seed):
     r = fuzz_core.run(seed, 6000)
     assert r["out"].ok, (r["out"].divergence, r["out"].mismatches[:1])
     assert r["out"].cycles > (50 if seed % 3 == 0 else 2000)
+
+
+def test_ethernet_answers_ping_on_rtl():
+    """ARP and ping at 10 Mbit/s: the same pads as the model on every cycle,
+    and a record longer than the buffer, streamed out and replayed."""
+    import demo_ethernet as eth
+    from wirespec import replay
+    pc = eth.Station(ppm=100, jitter=5)
+    eth.talk(pc)
+    rtl = eth.run_rtl(pc)
+    assert [p for p in rtl["pads"] if p[1]] == [p for p in pc.pads if p[1]]
+    assert len(rtl["packets"]) > 256 and not rtl["info"]["full"]
+    assert len(replay.replay(pc.program, replay.decode(rtl["packets"])).states) >= pc.m.cycle - 5000

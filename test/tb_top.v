@@ -291,7 +291,7 @@ module tb_top;
     reg [7:0] trace_prev = 8'h00;
     always @(posedge clk) begin
         if (dut.ena && dut.run && dut.pin_wire != trace_prev)
-            $display("EDGE %0d %02x", dut.cycle_lo, dut.pin_wire);
+            $display("EDGE %0d %02x", dut.core.cycle - 1, dut.pin_wire);
         trace_prev <= dut.pin_wire;
     end
 `endif
