@@ -14,7 +14,8 @@ its output-enable bit is set:
 ``pins_sync`` is what the core and the monitor actually see.  Pins the chip
 drives come straight from its own output registers.  Externally driven values
 (inputs, and released open-drain pins) pass through a two-flop synchroniser,
-so they are seen two core steps late.  The synchroniser shifts only on steps
+so they are seen two core steps late, and so is a pin the chip has just let
+go of.  The synchroniser shifts only on steps
 the core executes (and during reset), which keeps a run deterministic per
 step.  ``IN``, ``WAITP`` and every monitor rule read ``pins_sync``.
 """
@@ -290,6 +291,7 @@ class Machine:
         for pin in self.pins:
             if pin.mode in ("in", "io"):
                 self.external |= (pin.idle & 1) << pin.index
+        self.pin_mask = sum(1 << pin.index for pin in self.pins)
         self.pins_wire = self._compute_wire()
         # Two-flop input synchroniser; filled with the pad value during reset.
         self.ext_s1 = self.external
@@ -314,19 +316,8 @@ class Machine:
     def _compute_wire(self, external: int | None = None) -> int:
         if external is None:
             external = self.external
-        wire = 0
-        for pin in self.pins:
-            i = pin.index
-            ext = (external >> i) & 1
-            if (self.oe >> i) & 1:
-                if (self.od >> i) & 1:
-                    value = 0 if ((self.out_shadow >> i) & 1) == 0 else ext
-                else:
-                    value = (self.out_shadow >> i) & 1
-            else:
-                value = ext
-            wire |= value << i
-        return wire
+        driven = self.oe & ~(self.od & self.out_shadow)
+        return (self.out_shadow & driven | external & ~driven) & self.pin_mask
 
     def _external_changed(self) -> None:
         self.pins_wire = self._compute_wire()
@@ -790,8 +781,9 @@ class Machine:
 
         self.cycle += 1
         # Synchroniser shift at the end of this step: s1 takes the pad value
-        # present during the step, s2 takes s1.
-        self.ext_s2, self.ext_s1 = self.ext_s1, self.external
+        # present during the step, s2 takes s1.  The pad, not just what is
+        # outside: a line the chip has just released still reads as it drove it.
+        self.ext_s2, self.ext_s1 = self.ext_s1, self.pins_wire
         old_wire = self.pins_wire
         self.pins_wire = self._compute_wire()
         self.pins_sync = self._compute_wire(self.ext_s2)

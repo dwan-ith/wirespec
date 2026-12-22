@@ -299,7 +299,8 @@ class AsmError(ValueError):
     """An assembly error, with the source line it came from."""
 
 
-def assemble(lines: Sequence[str] | str, source: str = "<asm>") -> Program:
+def assemble(lines: Sequence[str] | str, source: str = "<asm>",
+             defines: dict[str, int] | None = None) -> Program:
     """Assemble WS-24 assembly (one instruction per line).
 
     Accepted forms::
@@ -314,14 +315,19 @@ def assemble(lines: Sequence[str] | str, source: str = "<asm>") -> Program:
         stw r2, r0, table      # memory[(r0 + table) & 511] = r2
         table: .word 0x1234    # data, 16 or 24 bits
         .space 4               # four zero words
+        .equ BIT 434           # a name for a number, from here on
 
     ``ldw`` and ``stw`` take an optional offset (default 0).
+
+    ``defines`` gives names values that override their ``.equ``.
 
     Errors raise AsmError naming the line.
     """
     if isinstance(lines, str):
         lines = lines.splitlines()
     asm = Assembler()
+    names = dict(defines or {})
+    known: set[str] = set()
 
     def reg(text: str) -> int:
         if not (text.startswith("r") and text[1:].isdigit() and int(text[1:]) < REG_COUNT):
@@ -329,6 +335,8 @@ def assemble(lines: Sequence[str] | str, source: str = "<asm>") -> Program:
         return int(text[1:])
 
     def num(text: str) -> int:
+        if text in known:
+            return names[text]
         try:
             return int(text, 0)
         except ValueError:
@@ -336,7 +344,7 @@ def assemble(lines: Sequence[str] | str, source: str = "<asm>") -> Program:
 
     def num_or_label(text: str) -> int:
         """A number, or 0 with a fixup that adds the label's address."""
-        if text.isidentifier():
+        if text.isidentifier() and text not in known:
             asm.imm_fixups.append((len(asm.program.words), text))
             return 0
         return num(text)
@@ -367,6 +375,13 @@ def assemble(lines: Sequence[str] | str, source: str = "<asm>") -> Program:
                     if not 0 <= n <= WORD_MASK:
                         raise ValueError(f".word value {n} does not fit in 24 bits")
                     asm.word(n)
+                continue
+            if mnemonic == ".equ":
+                need(args, 2, mnemonic)
+                if not args[0].isidentifier() or args[0] in known:
+                    raise ValueError(f"bad or repeated name {args[0]!r}")
+                names.setdefault(args[0], num(args[1]))
+                known.add(args[0])
                 continue
             if mnemonic == ".space":
                 need(args, 1, mnemonic)
@@ -454,5 +469,8 @@ def assemble(lines: Sequence[str] | str, source: str = "<asm>") -> Program:
         program = asm.finish()
     except ValueError as exc:
         raise AsmError(f"{source}: {exc}") from None
+    unused = set(names) - known
+    if unused:
+        raise AsmError(f"{source}: no .equ for {', '.join(sorted(unused))}")
     program.source = source
     return program

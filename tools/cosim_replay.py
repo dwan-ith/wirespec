@@ -209,10 +209,10 @@ build_commands = host.build_commands
 LAST_STREAM: list[int] = []        # packets the last run_rtl() streamed
 
 
-def run_rtl(cmds: list[int], seed: int, smask: int, speriod: int) -> tuple[list[int], list[tuple]]:
+def run_rtl(cmds: list[int], seed: int, smask: int = 0, speriod: int = 0, plus=()) -> tuple[list[int], list[tuple]]:
     (TEST / "host_cmds.hex").write_text("\n".join(f"{c & 0xFFFFFF:06x}" for c in cmds) + "\n")
     proc = sim.run("tb_top.v", sim.TOP_SOURCES,
-                   ["+state", f"+seed={seed}", f"+smask={smask:02x}", f"+speriod={speriod}"],
+                   ["+state", f"+seed={seed}", f"+smask={smask:02x}", f"+speriod={speriod}", *plus],
                    f"tb_replay_{seed}")
     resp: list[int] = []
     states: list[tuple] = []
@@ -248,6 +248,10 @@ def compare(program: isa.Program, packets, rtl_states, *, max_cycles: int = 1_00
     out.stopped, out.truncated = res.stopped, res.truncated
     rebuilt = [s.as_tuple() for s in res.states]
     # A truncated record rebuilds a prefix of the run; it must match exactly.
+    # Past the last packet it is a guess: the packet for an input taken on the
+    # very last cycles may still have been on its way out.
+    if res.truncated and packets:
+        del rebuilt[max(packets[-1].step, 1):]
     n = len(rebuilt)
     if res.stopped and n != len(rtl_states):
         out.mismatches.append(f"replay rebuilt {n} cycles, RTL ran {len(rtl_states)}")

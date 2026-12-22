@@ -25,7 +25,7 @@ side of the bus is a testbench model the replay never sees.
 | I²C (below) | target at 0x50 | 0 SCL, 1 SDA (open-drain) | 51 | 50 / 64 | ends a clock stretch before setting SDA: a STOP inside the byte |
 | SPI mode 0 (below) | target | 0 SCLK, 1 MOSI, 2 CS_N in; 3 MISO out | 40 / 42 | 43 / 64 | sets the first reply bit after the controller sampled it at 1.8 MHz |
 | Low-speed USB mouse (below) | complete device | 0 D−, 1 D+ | 252 + data | 256, then full | no planted bug; enumerates, and survives lost and corrupted packets |
-| 10BASE-T Ethernet (below) | station: ARP and ping | 0 in; 2, 3 out | 244 + data | 339, streamed | no planted bug; needs the shifters added after the freeze |
+| 10BASE-T Ethernet (below) | station: ARP and ping | 0 in; 2, 3 out | 244 + data | 325, streamed | no planted bug; needs the shifters added after the freeze |
 | Low-speed USB, minimal (below) | device endpoint | 0 D−, 1 D+ | 63 | 55 / 64 | no planted bug; the record shows where in each bit it sampled |
 
 ## I²C target with clock stretching
@@ -155,9 +155,9 @@ is firmware:
 
 ```
 ARP reply: 64 bytes, CRC good, 1555 us after the request
-ping reply: 78 bytes, CRC good, 1875 us after the request
-RTL: the transmit pair is the same as the model on every cycle
-record: 339 packets streamed out, overflow 0; rebuilds every cycle
+ping reply: 78 bytes, CRC good, 1859 us after the request
+RTL: 1975 changes on the transmit pair, the same as the model on every cycle
+record: 325 packets streamed out, overflow 0; rebuilds 155067 cycles
 ```
 
 The PC at the other end is [`wirespec/ethernet.py`](../wirespec/ethernet.py). It

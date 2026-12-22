@@ -6,6 +6,10 @@ live.  The program and that record alone must then rebuild the RTL's complete
 state on every cycle: PC, registers, flags, pins, faults, delay and wait state,
 and both shifters.
 
+Replay takes its inputs from the record, so it cannot tell whether the chip read
+the right ones.  For that, the model also runs on its own with the same pin
+waveform, and must take the same inputs on the same cycles.
+
 Programs are random but built to keep running: a main loop with forward
 branches and short loops that leave on a pin value, calls to subroutines up to
 four deep, short delays, and stores that mostly land in data (one in ten can hit
@@ -29,6 +33,8 @@ sys.path.insert(0, str(ROOT / "tools"))
 
 from wirespec import host, isa, replay  # noqa: E402
 import cosim_replay as cr  # noqa: E402
+import sim  # noqa: E402
+from wirespec.model import Machine, Pin  # noqa: E402
 
 ALU = [isa.MOV, isa.ADD, isa.SUB, isa.AND, isa.OR, isa.XOR, isa.CMP]
 IMM = [isa.ADDI, isa.ANDI, isa.ORI]
@@ -118,15 +124,39 @@ def program(rng: random.Random, hostile: bool) -> isa.Program:
     return isa.Program(words)
 
 
+def free_run(prog: isa.Program, pins, mailbox: int, cycles: int):
+    """The inputs the model takes when it sees the pins itself."""
+    m = Machine(prog, [Pin(f"p{i}", "in", index=i) for i in range(8)], [])
+    m.host_data = mailbox
+    m.set_external(0)
+    i = 0
+    while m.cycle < cycles and not m.halted:
+        while i < len(pins) and pins[i][0] <= m.cycle:
+            m.set_external(pins[i][1])
+            i += 1
+        m.step()
+    return m.record
+
+
 def run(seed: int, cycles: int) -> dict:
     rng = random.Random(seed)
     prog = program(rng, hostile=seed % 3 == 0)
-    values = [rng.randrange(1 << 16) for _ in range(16)]
-    cmds, stat = host.build_commands(prog.words, cycles, values, stream=True)
-    resp, states = cr.run_rtl(cmds, seed, smask=0xFF, speriod=rng.choice([3, 7, 19, 61]))
+    pins, t, mean = [], 5, rng.choice([3, 7, 19, 61])
+    while t < cycles and len(pins) < 16000:
+        pins.append((t, rng.randrange(256)))
+        t += rng.randrange(1, 2 * mean)
+    ev = [(t - (pins[i - 1][0] if i else 0)) << 8 | v for i, (t, v) in enumerate(pins)]
+    (cr.TEST / "stim.hex").write_text("\n".join(f"{e:08x}" for e in ev) + "\n")
+    cmds, stat = host.build_commands(prog.words, cycles, [], mailbox=(mailbox := rng.randrange(1 << 16)), stream=True)
+    resp, states = cr.run_rtl(cmds, seed, smask=0xFF, plus=["+stim", "+ext=00"])
     info = host.parse_rec_stat(resp[stat])
     packets = replay.decode(cr.LAST_STREAM)
     out = cr.compare(prog, packets, states, max_cycles=len(states))
+    alone = free_run(prog, pins, mailbox, len(states))
+    n = min(len(alone), len(packets) - 1)
+    if out.ok and [(p.step, p.kind, p.payload) for p in alone[:n]] != [(p.step, p.kind, p.payload) for p in packets[:n]]:
+        i = next(i for i in range(n) if (alone[i].step, alone[i].payload) != (packets[i].step, packets[i].payload))
+        out.divergence = f"input {i}: chip took {packets[i]}, model on its own {alone[i]}"
     used = Counter(isa.OP_NAMES.get(prog.words[s[1]] >> 18, "?") for s in states)
     return {"seed": seed, "out": out, "info": info, "packets": len(packets), "states": states,
             "used": used, "program": prog}
