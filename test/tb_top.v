@@ -47,12 +47,33 @@ module tb_top;
     always @(posedge clk) begin
         if (dump_state && step_next) begin
             #1;
-            $display("ST %0d %02x %04x %04x %04x %04x %04x %04x %04x %04x %0d %0d %02x %02x %02x %02x %0d %04x %0d",
+            $display("ST %0d %02x %04x %04x %04x %04x %04x %04x %04x %04x %0d %0d %02x %02x %02x %02x %0d %04x %0d %b %b %b %0d %0d %0d %0d",
                 dut.core.cycle, dut.pc,
                 dut.core.regs[0], dut.core.regs[1], dut.core.regs[2], dut.core.regs[3],
                 dut.core.regs[4], dut.core.regs[5], dut.core.regs[6], dut.core.regs[7],
                 dut.core.z, dut.core.c, dut.out_shadow, dut.oe, dut.od, dut.fault,
-                dut.core_halted, dut.core.delay_left, dut.core.waiting);
+                dut.core_halted, dut.core.delay_left, dut.core.waiting,
+                dut.core.tx_full, dut.core.rx_on, dut.core.rx_full, dut.core.tx_left, dut.core.rx_left,
+                dut.core.tx_cnt, dut.core.rx_cnt);
+        end
+    end
+
+    // Receiver for the live record stream, sampling as a host would: a nibble
+    // at each rising edge of the strobe, eight to a packet.
+    reg        str_prev = 0;
+    reg [31:0] str_sh = 0;
+    integer    str_n = 0;
+    always @(posedge clk) begin
+        if (dut.rec_stream) begin
+            if (uo_out[2] && !str_prev) begin
+                str_sh = {str_sh[27:0], uo_out[7:4]};
+                str_n = str_n + 1;
+                if (str_n == 8) begin
+                    $display("PKT %08x", str_sh);
+                    str_n = 0;
+                end
+            end
+            str_prev = uo_out[2];
         end
     end
 

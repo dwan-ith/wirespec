@@ -85,5 +85,5 @@ def run(tb: str, sources: list[str], plusargs: list[str] | None = None,
         raise RuntimeError("Icarus Verilog not found: install iverilog and vvp, "
                            "or set WIRESPEC_IVERILOG / WIRESPEC_VVP")
     if proc.returncode != 0:
-        raise RuntimeError(proc.stderr or proc.stdout)
+        raise RuntimeError((proc.stderr or proc.stdout)[-2000:])
     return proc

@@ -11,6 +11,7 @@
 //   uo_out[2] heartbeat
 //   uo_out[3] fault (sticky)
 //   uo_out[7:4] fault[3:0]
+//   While the host streams the record, [2] is its strobe and [7:4] its data.
 //   uio[7:0]  eight protocol pins (push-pull / open-drain, bidirectional)
 module tt_um_wirespec (
     input  wire [7:0] ui_in,
@@ -76,6 +77,8 @@ module tt_um_wirespec (
     wire [31:0] sram_din, sram_dout;
     wire [REC_AW:0] rec_count;
     wire        rec_full, rec_stopped;
+    wire        rec_stream, so_strobe;
+    wire [3:0]  so_data;
 
     // ---- monitor
     wire [7:0]  mon_fault;
@@ -162,7 +165,8 @@ module tt_um_wirespec (
         .rd_addr(rec_raddr[REC_AW-1:0]), .rd_data(rec_rd), .rd_valid(rec_rd_valid),
         .sram_men(sram_men), .sram_wen(sram_wen), .sram_ren(sram_ren),
         .sram_addr(sram_addr), .sram_din(sram_din), .sram_dout(sram_dout),
-        .count(rec_count), .full(rec_full), .stopped(rec_stopped)
+        .count(rec_count), .full(rec_full), .stopped(rec_stopped),
+        .stream(rec_stream), .so_data(so_data), .so_strobe(so_strobe)
     );
 
     // Instruction memory: 512 x 24 bits in two larger macros (the top byte of
@@ -213,7 +217,7 @@ module tt_um_wirespec (
         .rule_data(rule_data), .rule_raddr(rule_raddr), .rule_rdata(rule_rdata),
         .run(run), .host_rst(host_rst), .mon_clr(host_mon_clr),
         .force_pins(force_pins), .force_en(force_en), .host_data(host_data),
-        .mon_lock(mon_lock),
+        .mon_lock(mon_lock), .rec_stream(rec_stream),
         .rec_raddr(rec_raddr), .rec_rd_data(rec_rd), .rec_rd_valid(rec_rd_valid),
         .rec_stat({rec_stopped, rec_full, 11'b0, {(11-REC_AW-1){1'b0}}, rec_count}),
         .status_in({all_fault, core_halted, run, mon_en_eff, rec_full,
@@ -228,9 +232,9 @@ module tt_um_wirespec (
     end
 
     assign uo_out[1] = run;
-    assign uo_out[2] = heartbeat;
+    assign uo_out[2] = rec_stream ? so_strobe : heartbeat;
     assign uo_out[3] = (all_fault != 0);
-    assign uo_out[7:4] = all_fault[3:0];
+    assign uo_out[7:4] = rec_stream ? so_data : all_fault[3:0];
 
 endmodule
 

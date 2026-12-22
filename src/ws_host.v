@@ -12,7 +12,8 @@
 //                command, well before the first response bit is shifted out)
 //   4 RD_REC_STAT {stopped, full, 11'b0, count[10:0]}
 //   6 CTRL       arg[0] run, [1] reset, [2] monitor clear,
-//                [4] monitor lock (sticky until chip reset)
+//                [4] monitor lock (sticky until chip reset),
+//                [5] stream the record on uo_out[7:4] with a strobe on [2]
 //   7 FORCE      arg[7:0] pins, arg[8] enable
 //   8 RD_STATUS
 //   9 RD_IMEM    arg[8:0] address
@@ -45,6 +46,7 @@ module ws_host (
     output reg         force_en,
     output reg  [15:0] host_data,
     output reg         mon_lock,
+    output reg         rec_stream,
     output wire [9:0]  rec_raddr,
     input  wire [31:0] rec_rd_data,
     input  wire        rec_rd_valid,
@@ -86,6 +88,7 @@ module ws_host (
             rule_we <= 0; rule_idx <= 0; rule_wsel <= 0; rule_data <= 0;
             run <= 0; host_rst <= 0; mon_clr <= 0;
             force_pins <= 0; force_en <= 0; host_data <= 0; mon_lock <= 0;
+            rec_stream <= 0;
         end else if (ena) begin
             sclk_s1 <= sclk;  sclk_s2 <= sclk_s1;
             cs_s1 <= cs_n;    cs_s2 <= cs_s1;
@@ -140,6 +143,7 @@ module ws_host (
                                 run <= arg[0];
                                 host_rst <= arg[1];
                                 mon_clr <= arg[2];
+                                rec_stream <= arg[5];
                                 if (arg[4]) mon_lock <= 1'b1;
                             end
                             4'h7: begin

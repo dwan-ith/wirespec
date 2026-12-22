@@ -1,7 +1,7 @@
 """WS-24 instruction set: encoding, decoding, and a tiny assembler.
 
 The ISA is deliberately small and deterministic.  Every instruction except
-``LDW`` and ``STW`` (two cycles), ``DLYI``, ``DLYR``, ``WAITP`` and ``HALT``
+``LDW`` and ``STW`` (two cycles), ``TX`` and ``RX`` (until the shifter is ready), ``DLYI``, ``DLYR``, ``WAITP`` and ``HALT``
 retires in exactly one cycle.  The
 compiler and the certificate checker both use the timing rules defined here;
 the RTL implements the same contract.
@@ -74,6 +74,10 @@ TOG1 = 34
 GETP = 35
 LDW = 36
 STW = 37
+TCFG = 38
+TX = 39
+RCFG = 40
+RX = 41
 
 OP_NAMES = {
     NOP: "nop",
@@ -114,6 +118,10 @@ OP_NAMES = {
     GETP: "getp",
     LDW: "ldw",
     STW: "stw",
+    TCFG: "tcfg",
+    TX: "tx",
+    RCFG: "rcfg",
+    RX: "rx",
 }
 NAME_OPS = {v: k for k, v in OP_NAMES.items()}
 
@@ -181,6 +189,14 @@ def disasm(word: int) -> str:
         return f"dlyi {imm}"
     if op in (LDW, STW):
         return f"{name} r{rd}, r{rs}, {imm & 0x1FF}"
+    if op == TCFG:
+        return f"tcfg r{rd}, {imm & 7}" + ", diff" * (imm >> 3 & 1) + ", msb" * (imm >> 4 & 1)
+    if op == TX:
+        return f"tx r{rd}, {imm & 0x1F}"
+    if op == RCFG:
+        return f"rcfg r{rd}, {imm & 7}, {(imm >> 5 & 15) + 1}" + ", msb" * (imm >> 4 & 1)
+    if op == RX:
+        return f"rx r{rd}"
     if op == WAITP:
         return f"waitp r{rd}, r{rs}, {imm}"
     if op in (NOP, RET, HALT):
@@ -398,7 +414,29 @@ def assemble(lines: Sequence[str] | str, source: str = "<asm>") -> Program:
                 if not 0 <= n <= 0xFF:
                     raise ValueError(f"{mnemonic} takes an 8-bit value, got {n}")
                 asm.emit(op, imm=n)
-            elif op in (IN, DLYR, TIME, HOST, GETP):
+            elif op in (TCFG, RCFG):
+                # tcfg rate, pin [, diff] [, msb]     rcfg rate, pin, bits [, msb]
+                flags = {"diff": 8, "msb": 16} if op == TCFG else {"msb": 16}
+                imm = 0
+                while args and args[-1].lower() in flags:
+                    imm |= flags[args.pop().lower()]
+                need(args, 2 if op == TCFG else 3, mnemonic)
+                pin = num(args[1])
+                if not 0 <= pin <= 7:
+                    raise ValueError(f"pin {pin} out of range 0..7")
+                if op == RCFG:
+                    bits = num(args[2])
+                    if not 1 <= bits <= 16:
+                        raise ValueError(f"{bits} bits per word; it must be 1..16")
+                    imm |= (bits - 1) << 5
+                asm.emit(op, rd=reg(args[0]), imm=imm | pin)
+            elif op == TX:
+                need(args, 2, mnemonic)
+                bits = num(args[1])
+                if not 0 <= bits <= 16:
+                    raise ValueError(f"{bits} bits; it must be 0 (wait until idle) to 16")
+                asm.emit(op, rd=reg(args[0]), imm=bits)
+            elif op in (IN, DLYR, TIME, HOST, GETP, RX):
                 need(args, 1, mnemonic)
                 asm.emit(op, rd=reg(args[0]))
             elif op == DLYI:

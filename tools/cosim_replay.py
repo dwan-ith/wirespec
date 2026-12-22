@@ -153,6 +153,23 @@ PROGRAMS["memory"] = [
 ]
 # The same with the data above word 255, where the PC cannot go.
 PROGRAMS["memory_high"] = [line.replace("buf:", ".space 250\nbuf:") for line in PROGRAMS["memory"]]
+# TX loopback into RX on the same pin, words of odd sizes both ways round,
+# a complementary pair, reads of other pins meanwhile, and waiting for idle.
+PROGRAMS["shifters"] = [
+    "setm 0x31", "li r1, 7", "tcfg r1, 4, diff", "rcfg r1, 4, 13",
+    "li r2, 0x5A3C", "li r3, 6",
+    "loop:", "tx r2, 16", "in r4", "xor r2, r4", "tx r2, 5", "rx r5", "add r2, r5",
+    "addi r3, -1", "jnz loop",
+    "tx r0, 0", "li r1, 3", "tcfg r1, 0, msb", "rcfg r1, 1, 9, msb", "tx r2, 11", "setp 0xFF",
+    "rx r6", "tx r6, 1", "rx r7", "tx r7, 0", "li r1, 0", "rcfg r1, 0, 1", "halt",
+]
+# A sample every cycle and a bit every cycle, with no gap between words.
+PROGRAMS["shift_fast"] = [
+    "setm 0x01", "li r1, 1", "tcfg r1, 0", "rcfg r1, 1, 16", "li r3, 12",
+    "loop:", "rx r2", "tx r2, 16", "addi r3, -1", "jnz loop", "tx r0, 0", "halt",
+]
+PROGRAMS["rx_overrun"] = ["li r1, 2", "rcfg r1, 1, 4", "dlyi 20", "rx r2", "rx r3", "halt"]
+PROGRAMS["rx_off"] = ["in r1", "rx r2", "halt"]
 # Eight nested calls fit; every level returns to the right place.
 PROGRAMS["calls"] = [
     "li r3, 3", "again:", "in r1", "call c1", "addi r3, -1", "jnz again", "halt",
@@ -166,7 +183,7 @@ PROGRAMS["ret_underflow"] = ["in r1", "call sub", "sub: addi r0, 1", "ret"]
 PROGRAMS["illegal_op"] = ["in r1", "addi r0, 5", ".word 0xFC0000", "halt"]
 
 # expected core cycles (rough) so the host keeps the chip clocked long enough
-BUDGET = {"memory": 900, "memory_high": 900, "calls": 400, "call_overflow": 100, "ret_underflow": 100, "illegal_op": 100,
+BUDGET = {"shifters": 1500, "shift_fast": 400, "rx_overrun": 100, "rx_off": 100, "memory": 900, "memory_high": 900, "calls": 400, "call_overflow": 100, "ret_underflow": 100, "illegal_op": 100,
           "inputs": 400, "waits": 6000, "idle": 37500, "long_delays": 80000,
           "overflow": (REC_DEPTH + 90) * 11 + 200}
 
@@ -189,6 +206,9 @@ class Outcome:
 build_commands = host.build_commands
 
 
+LAST_STREAM: list[int] = []        # packets the last run_rtl() streamed
+
+
 def run_rtl(cmds: list[int], seed: int, smask: int, speriod: int) -> tuple[list[int], list[tuple]]:
     (TEST / "host_cmds.hex").write_text("\n".join(f"{c & 0xFFFFFF:06x}" for c in cmds) + "\n")
     proc = sim.run("tb_top.v", sim.TOP_SOURCES,
@@ -196,18 +216,21 @@ def run_rtl(cmds: list[int], seed: int, smask: int, speriod: int) -> tuple[list[
                    f"tb_replay_{seed}")
     resp: list[int] = []
     states: list[tuple] = []
+    LAST_STREAM.clear()
     for line in proc.stdout.splitlines():
         p = line.split()
         if not p:
             continue
         if p[0] == "RESP":
             resp.append(int(p[2].replace("x", "0").replace("z", "0"), 16))
+        elif p[0] == "PKT":
+            LAST_STREAM.append(int(p[1], 16))
         elif p[0] == "ST":
             v = p[1:]
             states.append((
                 int(v[0]), int(v[1], 16), tuple(int(x, 16) for x in v[2:10]),
                 int(v[10]), int(v[11]), int(v[12], 16), int(v[13], 16), int(v[14], 16),
-                int(v[15], 16), int(v[16]), int(v[17], 16), int(v[18]),
+                int(v[15], 16), int(v[16]), int(v[17], 16), int(v[18]), *map(int, v[19:26]),
             ))
     return resp, states
 
@@ -215,10 +238,10 @@ def run_rtl(cmds: list[int], seed: int, smask: int, speriod: int) -> tuple[list[
 read_record = host.read_record
 
 
-def compare(program: isa.Program, packets, rtl_states) -> Outcome:
+def compare(program: isa.Program, packets, rtl_states, *, max_cycles: int = 1_000_000) -> Outcome:
     out = Outcome("")
     try:
-        res = replay.replay(program, packets)
+        res = replay.replay(program, packets, max_cycles=max_cycles)
     except replay.Divergence as exc:
         out.divergence = str(exc)
         return out
@@ -239,17 +262,20 @@ def compare(program: isa.Program, packets, rtl_states) -> Outcome:
     return out
 
 
-def run_case(name: str, seed: int, *, corrupt=None, peek: bool = False) -> Outcome:
+def run_case(name: str, seed: int, *, corrupt=None, peek: bool = False, stream: bool = False) -> Outcome:
     program = isa.assemble("\n".join(PROGRAMS[name]))
     host_values = [0x0101 * (k + 1) & 0xFFFF for k in range(16)] if name == "inputs" else []
     depth = REC_DEPTH if name == "overflow" else 80
-    cmds, stat_idx = build_commands(program.words, BUDGET[name], host_values, depth=depth)
+    cmds, stat_idx = build_commands(program.words, BUDGET[name], host_values, depth=depth, stream=stream)
     if peek:   # the host reads instruction memory while the program runs
         first = cmds.index(host.cmd(host.CTRL, host.CTRL_RUN)) + 1
         cmds[first:stat_idx] = [host.cmd(host.RD_IMEM, i % len(program.words)) for i in range(stat_idx - first)]
     speriod = {"inputs": 23, "waits": 97, "idle": 331, "long_delays": 2111, "overflow": 13}.get(name, 17)
     resp, states = run_rtl(cmds, seed, smask=0x0E, speriod=speriod)
-    words, info = read_record(resp, stat_idx)
+    if stream:                 # packets came out on the pins during the run
+        words, info = LAST_STREAM[:], host.parse_rec_stat(resp[stat_idx])
+    else:
+        words, info = read_record(resp, stat_idx)
     if corrupt is not None:
         words = corrupt(list(words))
     packets = replay.decode(words)

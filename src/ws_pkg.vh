@@ -37,4 +37,8 @@
 `define OP_GETP  6'd35
 `define OP_LDW   6'd36
 `define OP_STW   6'd37
-`define OP_LAST  6'd37
+`define OP_TCFG  6'd38
+`define OP_TX    6'd39
+`define OP_RCFG  6'd40
+`define OP_RX    6'd41
+`define OP_LAST  6'd41

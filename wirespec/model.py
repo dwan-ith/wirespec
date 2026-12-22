@@ -27,6 +27,73 @@ from typing import Callable, Iterable, Sequence
 from . import isa
 
 
+@dataclass
+class Shifters:
+    """The TX and RX shifters: what ``src/ws_core.v`` holds for them."""
+
+    tx_period: int = 1
+    tx_pin: int = 0
+    tx_diff: bool = False
+    tx_msb: bool = False
+    tx_cnt: int = 0                 # steps until the bit on the pin ends
+    tx_left: int = 0                # bits of the current word still to come
+    tx_word: tuple[int, int] = (0, 0)              # value, bits
+    tx_hold: tuple[int, int] | None = None         # the next word
+    rx_period: int = 0              # 0: off
+    rx_pin: int = 0
+    rx_msb: bool = False
+    rx_bits: int = 1
+    rx_cnt: int = 0
+    rx_left: int = 0                # bits - 1 still to come
+    rx_word: int = 0
+    rx_hold: int = 0
+    rx_full: bool = False
+    # what the instruction of this step sees and does
+    was_full: tuple[bool, bool] = (False, False)
+    rx_seen: int = 0
+    rx_taken: bool = False
+
+    @property
+    def tx_idle(self) -> bool:
+        return not (self.tx_cnt or self.tx_left or self.tx_hold)
+
+    def begin(self, pins: int) -> tuple[int, int, bool]:
+        """Advance one step; returns (pin mask, pin values, RX word finished)."""
+        self.was_full = (self.tx_hold is not None, self.rx_full)
+        self.rx_seen, self.rx_taken = self.rx_hold, False
+        mask = value = 0
+        if self.tx_cnt:
+            self.tx_cnt -= 1
+        elif self.tx_left or self.tx_hold:
+            if not self.tx_left:
+                self.tx_word, self.tx_hold = self.tx_hold, None
+                self.tx_left = self.tx_word[1]
+            word, bits = self.tx_word
+            index = self.tx_left - 1 if self.tx_msb else bits - self.tx_left
+            bit = word >> index & 1
+            other = self.tx_pin ^ 1
+            mask = 1 << self.tx_pin | (1 << other if self.tx_diff else 0)
+            value = (1 << self.tx_pin if bit else 1 << other) & mask
+            self.tx_left -= 1
+            self.tx_cnt = self.tx_period - 1
+        done = False
+        if self.rx_period:
+            if self.rx_cnt:
+                self.rx_cnt -= 1
+            else:
+                index = self.rx_left if self.rx_msb else self.rx_bits - 1 - self.rx_left
+                self.rx_word |= (pins >> self.rx_pin & 1) << index
+                self.rx_cnt = self.rx_period - 1
+                if self.rx_left:
+                    self.rx_left -= 1
+                else:
+                    done = True
+                    self.rx_hold, self.rx_word = self.rx_word, 0
+                    self.rx_left = self.rx_bits - 1
+                    self.rx_full = True
+        return mask, value, done
+
+
 class UnloadedMemory(Exception):
     """LDW/STW outside the loaded image, where the chip's memory is undefined."""
 
@@ -129,7 +196,7 @@ class RecPacket:
     """One replay-record event.  ``step`` is the core cycle at which it occurred.
 
     kinds: ``in`` (payload = pc<<8 | value), ``host`` (payload = data),
-    ``wait`` (payload = pc<<8 | matched), ``stop`` (payload = pc<<8 | fault).
+    ``wait`` (payload = pc<<8 | matched), ``rx`` (payload = word), ``stop`` (payload = pc<<8 | fault).
     """
 
     step: int
@@ -213,6 +280,7 @@ class Machine:
         self.monitor_locked = False
         self.delay_left = 0
         self.ld_busy: tuple[int, int] | None = None   # second cycle of LDW/STW: (rd or -1, value)
+        self.shifter = Shifters()
         self.waiting = False
         self.wait_mask = 0
         self.wait_value = 0
@@ -604,6 +672,34 @@ class Machine:
             self.halted = True
         elif op == isa.GETP:
             self.regs[rd] = self.out_shadow
+        elif op == isa.TCFG:
+            sh = self.shifter
+            sh.tx_period = a or 0x10000
+            sh.tx_pin, sh.tx_diff, sh.tx_msb = imm & 7, bool(imm & 8), bool(imm & 16)
+        elif op == isa.TX:
+            sh, bits = self.shifter, imm & 0x1F
+            if (not self.tx_was_idle) if bits == 0 else sh.was_full[0]:
+                next_pc = self.pc                    # not yet: try again
+            elif bits:
+                sh.tx_hold = (a, bits)
+        elif op == isa.RCFG:
+            sh = self.shifter
+            sh.rx_period = a
+            sh.rx_pin, sh.rx_msb, sh.rx_bits = imm & 7, bool(imm & 16), (imm >> 5 & 15) + 1
+            sh.rx_left, sh.rx_cnt, sh.rx_word, sh.rx_full = sh.rx_bits - 1, 0, 0, False
+        elif op == isa.RX:
+            sh = self.shifter
+            if sh.was_full[1]:
+                value = self._read_rx()
+                self.regs[rd] = value
+                self._rec("rx", value)
+                sh.rx_taken = True
+            elif not sh.rx_period:
+                self.fault |= 0x8                    # it would wait forever
+                self.halted = True
+                return
+            else:
+                next_pc = self.pc
         elif op in (isa.LDW, isa.STW):
             # First cycle: the memory access.  Second: LDW writes its register.
             addr = (b + imm) & (isa.IMEM_WORDS - 1)
@@ -632,6 +728,9 @@ class Machine:
     def _read_host(self) -> int:
         return self.host_data
 
+    def _read_rx(self) -> int:
+        return self.shifter.rx_seen
+
     def _wait_initial(self) -> bool:
         return (self.pins_sync & self.wait_mask) == (self.wait_value & self.wait_mask)
 
@@ -657,11 +756,13 @@ class Machine:
         if len(self.history) > self.history_depth:
             self.history.pop(0)
 
+        self.tx_was_idle = self.shifter.tx_idle
+        drive, value, rx_done = self.shifter.begin(self.pins_sync)
         if self.ld_busy is not None:
-            rd, value = self.ld_busy
+            rd, value_ld = self.ld_busy
             self.ld_busy = None
             if rd >= 0:
-                self.regs[rd] = value
+                self.regs[rd] = value_ld
         elif self.delay_left > 0:
             self.delay_left -= 1
         elif self.waiting:
@@ -679,10 +780,13 @@ class Machine:
                 self.pc = (self.pc + 1) & 0xFF
         else:
             self._execute()
-            # A WAITP that starts waiting still consumed its cycle; a delay
-            # instruction loads its counter in this cycle.
-            if self.delay_left > 0:
-                pass
+
+        sh = self.shifter
+        if sh.rx_taken and not rx_done:
+            sh.rx_full = False
+        elif rx_done and sh.was_full[1] and not sh.rx_taken:
+            self.fault |= 0x10                       # RX overrun: a word was lost
+        self.out_shadow = self.out_shadow & ~drive | value    # the shifter wins
 
         self.cycle += 1
         # Synchroniser shift at the end of this step: s1 takes the pad value

@@ -29,6 +29,7 @@ CTRL_RUN = 0x01
 CTRL_RESET = 0x02
 CTRL_MON_CLEAR = 0x04
 CTRL_MON_LOCK = 0x10
+CTRL_STREAM = 0x20      # send the record out live (see docs/replay.md)
 
 REC_DEPTH = 256         # record entries on the chip (two 256x16 SRAM macros)
 IMEM_WORDS = 512
@@ -57,7 +58,7 @@ def record_read_commands(depth=REC_DEPTH):
     return out
 
 
-def build_commands(words, budget, host_values, mailbox=0x1234, depth=REC_DEPTH):
+def build_commands(words, budget, host_values, mailbox=0x1234, depth=REC_DEPTH, stream=False):
     """Load, run for about ``budget`` chip cycles, then read the record back.
 
     ``depth`` limits how many record entries are read back (a simulation runs
@@ -67,15 +68,17 @@ def build_commands(words, budget, host_values, mailbox=0x1234, depth=REC_DEPTH):
     """
     out = load_commands(words)
     out.append(cmd(WR_DATA, mailbox))
-    out.append(cmd(CTRL, CTRL_RUN))
+    out.append(cmd(CTRL, CTRL_RUN | (CTRL_STREAM if stream else 0)))
     burns = budget // SPI_CLOCKS + 4
     for i in range(burns):
         if host_values and i % 2 == 0:
             out.append(cmd(WR_DATA, host_values[(i // 2) % len(host_values)]))
         else:
             out.append(cmd(RD_STATUS))
+    if stream:      # let the last packets out: up to 19 clocks each
+        out.extend([cmd(RD_STATUS)] * (19 * REC_DEPTH // SPI_CLOCKS + 1))
     stat = len(out)
-    out.extend(record_read_commands(depth))
+    out.extend([cmd(RD_REC_STAT)] if stream else record_read_commands(depth))
     return out, stat
 
 

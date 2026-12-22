@@ -15,9 +15,9 @@ and the silicon disagree, and :class:`Divergence` reports where.
 
 Packet format (32 bits)::
 
-    [31:29] kind     1 IN, 2 HOST, 3 WAIT, 6 TIME, 7 STOP
+    [31:29] kind     1 IN, 2 HOST, 3 WAIT, 4 RX, 6 TIME, 7 STOP
     [28:16] dt       core cycles since the previous packet
-    [15:0]  payload  IN {pc, value}; HOST data; WAIT {pc, matched}; STOP {pc, fault}
+    [15:0]  payload  IN {pc, value}; HOST data; RX word; WAIT {pc, matched}; STOP {pc, fault}
 """
 
 from __future__ import annotations
@@ -31,11 +31,12 @@ from .model import Machine, Pin, RecPacket
 KIND_IN = 1
 KIND_HOST = 2
 KIND_WAIT = 3
+KIND_RX = 4
 KIND_TIME = 6
 KIND_STOP = 7
 DT_MAX = 0x1FFF
 
-KIND_CODES = {"in": KIND_IN, "host": KIND_HOST, "wait": KIND_WAIT, "stop": KIND_STOP}
+KIND_CODES = {"in": KIND_IN, "host": KIND_HOST, "wait": KIND_WAIT, "rx": KIND_RX, "stop": KIND_STOP}
 KIND_NAMES = {v: k for k, v in KIND_CODES.items()} | {KIND_TIME: "time"}
 
 
@@ -106,18 +107,30 @@ class CycleState:
     halted: int
     delay_left: int
     waiting: int
+    tx_full: int = 0            # shifters: word waiting, on, word ready,
+    rx_on: int = 0              # bits to come, steps left of this bit
+    rx_full: int = 0
+    tx_left: int = 0
+    rx_left: int = 0
+    tx_cnt: int = 0
+    rx_cnt: int = 0
 
     def as_tuple(self) -> tuple:
         return (self.cycle, self.pc, self.regs, self.z, self.c, self.out_shadow,
-                self.oe, self.od, self.fault, self.halted, self.delay_left, self.waiting)
+                self.oe, self.od, self.fault, self.halted, self.delay_left, self.waiting,
+                self.tx_full, self.rx_on, self.rx_full, self.tx_left, self.rx_left,
+                self.tx_cnt, self.rx_cnt)
 
 
 def snapshot(m: Machine) -> CycleState:
+    sh = m.shifter
     return CycleState(
         cycle=m.cycle, pc=m.pc, regs=tuple(r & 0xFFFF for r in m.regs),
         z=int(m.z), c=int(m.c), out_shadow=m.out_shadow, oe=m.oe, od=m.od,
         fault=m.fault & 0xFF, halted=int(m.halted), delay_left=m.delay_left,
         waiting=int(m.waiting),
+        tx_full=int(sh.tx_hold is not None), rx_on=int(sh.rx_period != 0), rx_full=int(sh.rx_full),
+        tx_left=sh.tx_left, rx_left=sh.rx_left, tx_cnt=sh.tx_cnt, rx_cnt=sh.rx_cnt,
     )
 
 
@@ -165,6 +178,9 @@ class ReplayMachine(Machine):
 
     def _read_host(self) -> int:
         return self._take("host", pc_check=False).payload
+
+    def _read_rx(self) -> int:
+        return self._take("rx", pc_check=False).payload
 
     def _wait_initial(self) -> bool:
         pkt = self._next("wait")

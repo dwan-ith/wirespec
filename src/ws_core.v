@@ -9,6 +9,14 @@
 // next instruction, and mem_rdata holds the current one.  LDW and STW use the
 // port for data in their first cycle and fetch in their second.  The PC is 8
 // bits, so code lives in words 0..255; data can be anywhere in the 512.
+//
+// Two shifters move bits while the program does something else.  TX puts the
+// bits of a word on a pin (and optionally the inverse on its neighbour) at a
+// fixed number of cycles each; RX samples a pin at a fixed rate and collects
+// the samples into words.  They know nothing about protocols.  Each has one
+// word of buffering, so words can follow each other without a gap, and the TX
+// and RX instructions repeat until the buffer is ready.  Both run on core
+// steps, so they are as deterministic as the instructions.
 module ws_core (
     input  wire        clk,
     input  wire        rst_n,
@@ -58,7 +66,41 @@ module ws_core (
     reg [2:0]  ld_rd;
     reg [8:0]  ld_addr;
 
+    reg [15:0] tx_per, tx_cnt, tx_sh, tx_hold;   // period - 1, countdown, bits
+    reg [2:0]  tx_pin;
+    reg        tx_diff, tx_msb, tx_full;
+    reg [4:0]  tx_left, tx_n, tx_hold_n;
+    reg [15:0] rx_per, rx_cnt, rx_sh, rx_hold;
+    reg [2:0]  rx_pin;
+    reg        rx_msb, rx_on, rx_full;
+    reg [3:0]  rx_left, rx_n;                    // bits - 1
+
     integer i;
+
+    // ---- TX: at the end of a bit, the next one, from the word being sent or
+    // the first of the word waiting.
+    wire        tx_tick  = tx_cnt == 0;
+    wire        tx_more  = tx_left != 0;
+    wire        tx_next  = tx_tick && !tx_more && tx_full;
+    wire        tx_drive = tx_tick && (tx_more || tx_full);
+    wire [15:0] tx_w     = tx_more ? tx_sh : tx_hold;
+    wire [4:0]  tx_wn    = tx_more ? tx_n : tx_hold_n;
+    wire [4:0]  tx_wl    = tx_more ? tx_left : tx_hold_n;
+    wire [4:0]  tx_up    = tx_wn - tx_wl;
+    wire [4:0]  tx_down  = tx_wl - 5'd1;
+    wire        tx_bit   = tx_w[tx_msb ? tx_down[3:0] : tx_up[3:0]];
+    wire        tx_idle  = tx_tick && !tx_more && !tx_full;
+    wire [7:0]  tx_mask  = (8'd1 << tx_pin) | (tx_diff ? 8'd1 << (tx_pin ^ 3'd1) : 8'd0);
+    wire [7:0]  tx_val   = tx_bit ? 8'd1 << tx_pin : 8'd1 << (tx_pin ^ 3'd1);
+    // ---- RX
+    wire        rx_tick  = rx_on && rx_cnt == 0;
+    wire        rx_done  = rx_tick && rx_left == 0;
+    wire [3:0]  rx_idx   = rx_msb ? rx_left : rx_n - rx_left;
+    reg  [15:0] rx_w;
+    always @* begin
+        rx_w = rx_sh;
+        rx_w[rx_idx] = pins_sync[rx_pin];
+    end
 
     wire [23:0] word = mem_rdata;
     wire [5:0]  op   = word[23:18];
@@ -75,6 +117,9 @@ module ws_core (
     assign {addi_carry, addi_result} = {1'b0, a} + {1'b0, {4{simm[11]}}, simm};
     assign {sub_borrow, sub_result}  = {1'b0, a} - {1'b0, b};
     wire [8:0]  data_addr = b[8:0] + imm[8:0];
+    // 16 bits before the zero test: compared in place, the shift would be
+    // widened and bits shifted out would still count.
+    wire [15:0] shl_result = a << imm[3:0];
     wire [15:0] andi_result = a & {4'b0, imm};
     wire [15:0] ori_result = a | {4'b0, imm};
 
@@ -87,6 +132,7 @@ module ws_core (
     //   kind 1 IN    payload {pc, value}
     //   kind 2 HOST  payload data
     //   kind 3 WAIT  payload {pc, 7'b0, matched}
+    //   kind 4 RX    payload the word
     wire wait_match_now = (pins_sync & wait_mask) == (wait_value & wait_mask);
     wire wait_timeout_now = (wait_timeout != 0) && (wait_count + 12'd1 >= wait_timeout);
     always @* begin
@@ -102,6 +148,7 @@ module ws_core (
                 case (op)
                     `OP_IN:   begin rec_ev = 1'b1; rec_kind = 3'd1; rec_payload = {pc, pins_sync}; end
                     `OP_HOST: begin rec_ev = 1'b1; rec_kind = 3'd2; rec_payload = host_data; end
+                    `OP_RX:   if (rx_full) begin rec_ev = 1'b1; rec_kind = 3'd4; rec_payload = rx_hold; end
                     `OP_WAITP: if ((pins_sync & a[7:0]) == (b[7:0] & a[7:0])) begin
                         rec_ev = 1'b1; rec_kind = 3'd3; rec_payload = {pc, 8'h01};
                     end
@@ -134,6 +181,8 @@ module ws_core (
                     `OP_CALL:  pc_d = (sp == 4'd8) ? pc : imm[7:0];
                     `OP_RET:   pc_d = (sp == 4'd0) ? pc : stack[sp_dec[2:0]];
                     `OP_WAITP: if (!pin_match) pc_d = pc;
+                    `OP_TX:    if (imm[4:0] == 0 ? !tx_idle : tx_full) pc_d = pc;
+                    `OP_RX:    if (!rx_full) pc_d = pc;
                     default:   if (op > `OP_LAST) pc_d = pc;
                 endcase
             end
@@ -163,6 +212,11 @@ module ws_core (
             mon_en <= 0; mon_clr <= 0; emit_we <= 0; emit_val <= 0;
             cycle_lo <= 0;
             for (i = 0; i < 8; i = i + 1) regs[i] <= 0;
+            tx_per <= 0; tx_cnt <= 0; tx_sh <= 0; tx_hold <= 0; tx_pin <= 0;
+            tx_diff <= 0; tx_msb <= 0; tx_full <= 0;
+            tx_left <= 0; tx_n <= 0; tx_hold_n <= 0;
+            rx_per <= 0; rx_cnt <= 0; rx_sh <= 0; rx_hold <= 0; rx_pin <= 0;
+            rx_msb <= 0; rx_on <= 0; rx_full <= 0; rx_left <= 0; rx_n <= 0;
         end else if (ena) begin
             emit_we <= 0;
             mon_clr <= 0;
@@ -171,6 +225,25 @@ module ws_core (
             pc <= pc_d;
 
             if (!halted) begin
+                if (!tx_tick) tx_cnt <= tx_cnt - 16'd1;
+                else if (tx_drive) begin
+                    tx_cnt <= tx_per;
+                    tx_left <= tx_wl - 5'd1;
+                    if (tx_next) begin
+                        tx_sh <= tx_hold; tx_n <= tx_hold_n; tx_full <= 0;
+                    end
+                end
+                if (rx_tick) begin
+                    rx_cnt <= rx_per;
+                    if (rx_done) begin
+                        rx_hold <= rx_w; rx_full <= 1;
+                        rx_sh <= 0; rx_left <= rx_n;
+                        if (rx_full && !(idle_exec && op == `OP_RX)) fault[4] <= 1;
+                    end else begin
+                        rx_sh <= rx_w; rx_left <= rx_left - 4'd1;
+                    end
+                end else if (rx_on) rx_cnt <= rx_cnt - 16'd1;
+
                 if (ld_busy) begin
                     ld_busy <= 0;
                     if (ld_we) regs[ld_rd] <= mem_rdata[15:0];
@@ -193,7 +266,7 @@ module ws_core (
                         `OP_AND: begin regs[rd] <= a & b; z <= ((a & b) == 0); end
                         `OP_OR:  begin regs[rd] <= a | b; z <= ((a | b) == 0); end
                         `OP_XOR: begin regs[rd] <= a ^ b; z <= ((a ^ b) == 0); end
-                        `OP_SHL: begin regs[rd] <= a << imm[3:0]; z <= ((a << imm[3:0]) == 0); end
+                        `OP_SHL: begin regs[rd] <= shl_result; z <= (shl_result == 0); end
                         `OP_SHR: begin regs[rd] <= a >> imm[3:0]; z <= ((a >> imm[3:0]) == 0); end
                         `OP_ADDI: begin regs[rd] <= addi_result; z <= (addi_result == 0); c <= addi_carry; end
                         `OP_ANDI: begin regs[rd] <= andi_result; z <= (andi_result == 0); end
@@ -236,9 +309,34 @@ module ws_core (
                             ld_busy <= 1; ld_we <= (op == `OP_LDW);
                             ld_rd <= rd; ld_addr <= data_addr;
                         end
+                        `OP_TCFG: begin
+                            tx_per <= a - 16'd1; tx_pin <= imm[2:0];
+                            tx_diff <= imm[3]; tx_msb <= imm[4];
+                        end
+                        `OP_TX: if (imm[4:0] != 0 && !tx_full) begin
+                            tx_hold <= a; tx_hold_n <= imm[4:0]; tx_full <= 1;
+                        end
+                        `OP_RCFG: begin          // restarts; rate 0 is off
+                            rx_per <= a - 16'd1; rx_pin <= imm[2:0]; rx_msb <= imm[4];
+                            rx_n <= imm[8:5]; rx_left <= imm[8:5];
+                            rx_cnt <= 0; rx_sh <= 0; rx_full <= 0; rx_on <= (a != 0);
+                        end
+                        `OP_RX: begin
+                            if (rx_full) begin
+                                regs[rd] <= rx_hold;
+                                if (!rx_done) rx_full <= 0;
+                            end else if (!rx_on) begin   // would wait forever
+                                fault[3] <= 1; halted <= 1;
+                            end
+                        end
                         `OP_HALT: begin halted <= 1; end
                         default: begin fault[3] <= 1; halted <= 1; end
                     endcase
+                end
+                // The shifter has the last word on its pins.
+                if (tx_drive) begin
+                    for (i = 0; i < 8; i = i + 1)
+                        if (tx_mask[i]) out_shadow[i] <= tx_val[i];
                 end
             end
         end

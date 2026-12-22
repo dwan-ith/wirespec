@@ -185,12 +185,13 @@ def test_usb_low_speed_endpoint_on_rtl():
         assert not r["info"]["full"]
 
 
-FAULT_CASES = {"call_overflow": 0x02, "ret_underflow": 0x02, "illegal_op": 0x08}
+FAULT_CASES = {"call_overflow": 0x02, "ret_underflow": 0x02, "illegal_op": 0x08,
+               "rx_overrun": 0x10, "rx_off": 0x08, "shifters": 0x10}
 
 
-@pytest.mark.parametrize("name", ["memory", "memory_high", "calls", *FAULT_CASES])
+@pytest.mark.parametrize("name", ["memory", "memory_high", "calls", "shift_fast", *FAULT_CASES])
 def test_memory_calls_and_faults_replay_exactly(name):
-    """LDW/STW, the full call depth, and every core fault, state for state."""
+    """LDW/STW, the full call depth, the shifters, and every core fault."""
     import cosim_replay as cr
     out = cr.run_case(name, 3)
     assert out.ok, (out.divergence, out.mismatches[:2])
@@ -223,3 +224,21 @@ def test_usb_mouse_enumerates_on_rtl():
     assert rtl["info"]["full"] and len(rtl["words"]) == 256
     res = replay.replay(bus.program, replay.decode(rtl["words"]))
     assert res.truncated and len(res.states) > 5000
+
+
+def test_live_stream_outlasts_the_buffer():
+    """Streamed out while the program runs, the record has no length limit."""
+    import cosim_replay as cr
+    out = cr.run_case("overflow", 3, stream=True)
+    assert out.ok and out.stopped, (out.divergence, out.mismatches[:2])
+    assert out.packets > 256 and not out.rtl_info["full"]
+
+
+@pytest.mark.parametrize("seed", [1, 3, 4, 13])
+def test_random_programs_replay_exactly(seed):
+    """tools/fuzz_core.py.  Seed 1 found the SHL zero flag bug, 3 is hostile,
+    13 overflows the stream FIFO, after which the replay must simply end."""
+    import fuzz_core
+    r = fuzz_core.run(seed, 6000)
+    assert r["out"].ok, (r["out"].divergence, r["out"].mismatches[:1])
+    assert r["out"].cycles > (50 if seed % 3 == 0 else 2000)

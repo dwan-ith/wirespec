@@ -127,3 +127,29 @@ def test_memory_access_past_the_program_is_an_error():
     for bad in ("ldw r1, r0, 512", ".word", ".word 0x1000000", "stw r1, r0, nowhere"):
         with pytest.raises(isa.AsmError):
             isa.assemble(bad)
+
+
+def test_shifter_syntax_and_timing():
+    lines = ["tcfg r1, 3, diff, msb", "rcfg r2, 5, 9", "tx r3, 16", "tx r0, 0", "rx r4"]
+    assert [isa.disasm(w) for w in isa.assemble(lines).words] == lines
+    for bad in ("tcfg r1, 8", "rcfg r1, 0, 17", "rcfg r1, 0", "tx r1, 17", "tx r1"):
+        with pytest.raises(isa.AsmError):
+            isa.assemble(bad)
+    # two words back to back, 3 cycles a bit: no gap, and "tx r0, 0" waits it out
+    from wirespec.model import Machine, Pin
+    m = Machine(isa.assemble("""
+        setm 1
+        li r1, 3
+        tcfg r1, 0
+        li r2, 0x5
+        li r3, 0x2
+        tx r2, 3
+        tx r3, 2
+        tx r0, 0
+        halt
+    """), [Pin("p0", "in", index=0)], [])
+    pads = []
+    m.run(100, on_cycle=lambda m: pads.append(m.out_shadow & 1))
+    first = pads.index(1)
+    assert pads[first:first + 15] == [1] * 3 + [0] * 3 + [1] * 3 + [0] * 3 + [1] * 3
+    assert m.cycle == first + 15 + 1

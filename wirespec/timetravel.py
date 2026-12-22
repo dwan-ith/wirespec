@@ -32,7 +32,7 @@ class Input:
     """One value the chip read from outside, as the record has it."""
 
     cycle: int          # core step on which it was taken
-    kind: str           # "in", "host" or "wait"
+    kind: str           # "in", "host", "wait" or "rx"
     pc: int | None      # where in the program (None for HOST)
     value: int
 
@@ -94,7 +94,7 @@ class Timeline:
                 out.append(Input(p.step, "in", p.payload >> 8, p.payload & 0xFF))
             elif p.kind == "wait":
                 out.append(Input(p.step, "wait", p.payload >> 8, p.payload & 1))
-            elif p.kind == "host":
+            elif p.kind in ("host", "rx"):
                 out.append(Input(p.step, "host", None, p.payload))
         return out
 
