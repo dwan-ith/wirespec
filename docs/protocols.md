@@ -24,7 +24,8 @@ side of the bus is a testbench model the replay never sees.
 | 1-Wire ([onewire.md](onewire.md)) | controller | 0 (open-drain) | 45 | 58 / 64 | samples a read slot at 25 µs, the spec allows 15 |
 | I²C (below) | target at 0x50 | 0 SCL, 1 SDA (open-drain) | 51 | 50 / 64 | ends a clock stretch before setting SDA: a STOP inside the byte |
 | SPI mode 0 (below) | target | 0 SCLK, 1 MOSI, 2 CS_N in; 3 MISO out | 40 / 42 | 43 / 64 | sets the first reply bit after the controller sampled it at 1.8 MHz |
-| Low-speed USB (below) | device endpoint | 0 D−, 1 D+ | 63 | 55 / 64 | no planted bug; the record shows where in each bit it sampled |
+| Low-speed USB mouse (below) | complete device | 0 D−, 1 D+ | 252 + data | 256, then full | no planted bug; enumerates, and survives lost and corrupted packets |
+| Low-speed USB, minimal (below) | device endpoint | 0 D−, 1 D+ | 63 | 55 / 64 | no planted bug; the record shows where in each bit it sampled |
 
 ## I²C target with clock stretching
 
@@ -86,7 +87,49 @@ bit  MISO set   after fall   before sampling edge
  6   step   774      8 steps      6
 ```
 
-## Low-speed USB device endpoint
+## Low-speed USB mouse, enumeration included
+
+`python tools/demo_usb_mouse.py`
+
+This is the whole device side of low-speed USB in 252 instructions. The chip has
+no USB hardware; its firmware does all of this on the chip, as the bits go past:
+
+* **clock recovery**: it re-times itself on every edge, so nothing accumulates
+  over the 100 or so bits of a SETUP data packet;
+* **line coding**: NRZI, bit stuffing and unstuffing, SYNC, end-of-packet;
+* **CRC5 and CRC16**, both ways, one bit per bit time. It also works out the CRC5
+  of the tokens it answers when the host gives it an address;
+* **transactions**: SETUP, IN and OUT, DATA0/DATA1 toggles, ACK, NAK, STALL, and
+  sending again when an ACK is lost;
+* **control requests**: device, configuration and HID report descriptors,
+  GET_STATUS, SET_ADDRESS, and accepting SET_CONFIGURATION, SET_IDLE and
+  SET_PROTOCOL;
+* **bus reset**, told apart from a keep-alive by its length.
+
+The motion in each report comes from the host mailbox, so the RP2350 on the demo
+board can steer the pointer; with nothing to report the endpoint answers NAK.
+
+The other end is a USB host in Python (`Bus`) that reacts to what the device
+sends. It enumerates the chip in the order Linux does. The same waveform then
+drives the RTL:
+
+```
+enumerated: True; 36 packets sent by the device, all with good CRC and stuffing; turnaround 2.29 to 3.37 bit times (USB allows 2 to 6.5)
+the RTL's pads over the same 169700 cycles: identical, edge for edge
+```
+
+`tests/test_usb_mouse.py` also covers a host clock 1.5% fast and slow, six
+addresses, corrupted SETUP bits (the device must stay silent until the host tries
+again), a lost ACK, NAK, STALL, odd and oversized requests, and ten resets in a
+row. Bits are sent at a steady 33 cycles, 1.0% fast; USB allows 1.5%.
+
+**What is not proven.** The host is a model: no real PC has enumerated it, and the pads'
+electrical behaviour on a USB cable is untested. A board would need the 1.5 kΩ
+pull-up on D− that marks a low-speed device. SET_CONFIGURATION is accepted but GET_CONFIGURATION is answered with
+STALL, as are string descriptors. The record holds the first 256 inputs, about
+5,300 cycles: the bus reset and the start of the first SETUP.
+
+## Low-speed USB, minimal endpoint
 
 `python tools/demo_usb.py`
 
@@ -125,9 +168,10 @@ means loading new constants.
 
 **Not a full USB device.** There is no enumeration, so a PC would not
 recognise it: the address is a constant, the PID is always DATA0 (a real
-endpoint alternates DATA0 and DATA1), and the ACK is not checked. The reply
-runs at 1.515 Mbit/s, 1.0% fast, inside the ±1.5% low-speed allows. It uses 63
-of 64 instruction words, so more USB needs more instruction memory. 10 Mbit
+endpoint alternates DATA0 and DATA1), and the ACK is not checked. The mouse
+above does all of that. The reply
+runs at 1.515 Mbit/s, 1.0% fast, inside the ±1.5% low-speed allows. It was
+written for 64 words of instruction memory and uses 63. 10 Mbit
 Ethernet is out of reach: its half-bit is 2.5 cycles at 50 MHz.
 
 ## Limits

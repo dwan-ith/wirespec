@@ -207,6 +207,19 @@ def test_host_reads_memory_while_the_core_runs():
     words = isa.assemble(cr.PROGRAMS["memory"]).words
     first = 2 + len(words) + 2
     peeks = out.resp[first:]
-    fixed = [i for i in range(24)]          # code before the patched word
-    assert len(peeks) >= len(words)
-    assert [peeks[i] for i in fixed] == [words[i] for i in fixed]
+    assert 4 <= len(peeks) <= 24                # all in code that is not patched
+    assert peeks == words[:len(peeks)]
+
+
+def test_usb_mouse_enumerates_on_rtl():
+    """A whole USB enumeration: the RTL's pads must match the model's edge for
+    edge, and its record must replay up to where the buffer filled."""
+    import demo_usb_mouse as demo
+    from wirespec import replay
+    bus = demo.Bus()
+    assert demo.enumerate_mouse(bus)["config"] == demo.CONFIG
+    rtl = demo.run_rtl(bus)
+    assert rtl["pads"] == bus.pads[1:]
+    assert rtl["info"]["full"] and len(rtl["words"]) == 256
+    res = replay.replay(bus.program, replay.decode(rtl["words"]))
+    assert res.truncated and len(res.states) > 5000

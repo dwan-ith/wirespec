@@ -14,7 +14,8 @@ loads a program, use `python -m wirespec` (see [Toolchain](#toolchain) below).
 | State | Width | Notes |
 |---|---|---|
 | `r0`..`r7` | 8 × 16 bits | general purpose, all equal |
-| `pc` | 8 bits | instruction memory holds 64 words (addresses 0..63) |
+| `pc` | 8 bits | code runs from words 0..255 of the memory |
+| memory | 512 × 24 bits | SRAM, loaded by the host. Holds the program, and data for `LDW` and `STW` anywhere in it. Not cleared by reset |
 | `z`, `c` | 1 bit each | zero and carry/borrow flags |
 | call stack | 8 entries | `CALL` beyond 8 or `RET` on empty is a fault |
 | `out` | 8 bits | output register for the eight protocol pins |
@@ -24,8 +25,8 @@ loads a program, use `python -m wirespec` (see [Toolchain](#toolchain) below).
 | fault | 8 bits, sticky | bit 0 `WAITP` timeout, bit 1 stack, bit 2 monitor, bit 3 illegal op or PC past program |
 
 **Timing.** The core runs one instruction per clock (50 MHz on the demo
-board). Every instruction takes exactly one cycle except `DLYI n` and
-`DLYR r` (n cycles), `WAITP` (until its condition, at least one cycle) and
+board). Every instruction takes exactly one cycle except `LDW` and `STW` (two),
+`DLYI n` and `DLYR r` (n cycles), `WAITP` (until its condition, at least one cycle) and
 `HALT` (stops). There are no interrupts and no caches, so a program's timing
 is fixed by its instructions and the values it reads. That is what makes the
 replay record possible.
@@ -90,6 +91,13 @@ Flags not listed are unchanged.
 | 29 | `mon imm8` | bit 0: 1 enables the monitor, 0 disables it; bit 1: clear failures. Once the host sets the lock, firmware can still enable it but cannot disable or clear it | | 1 |
 | 30 | `host rd` | `rd` = 16-bit host mailbox (`WR_DATA`) — **recorded** | | 1 |
 | 31 | `halt` | stop; the recorder writes `STOP` | | — |
+| 36 | `ldw rd, rs, n` | `rd` = low 16 bits of `mem[(rs + n) & 511]` (n = 0..511, default 0) | | 2 |
+| 37 | `stw rd, rs, n` | `mem[(rs + n) & 511] = rd`; the top 8 bits of the word become 0 | | 2 |
+
+`ldw` and `stw` are not recorded: what they read is either part of the program
+image or was written by the program itself, so replay rebuilds it. Read only
+words that the image covers (reserve room with `.space`) or that the program has
+written; the model stops with an error otherwise.
 
 Only `in`, `waitp` and `host` read anything from outside the chip, so they are
 the only instructions that produce record packets (plus `TIME` packets in long
@@ -103,7 +111,8 @@ two-cycle input synchroniser.
 
 One instruction or label per line. `#` starts a comment. Numbers are decimal,
 `0x` hex or `0b` binary. Registers are `r0`..`r7`. Labels end with `:` and are
-used as jump and call targets.
+used as jump and call targets, or as numbers in `li`, `ldw` and `stw`. `.word a b
+...` places data words and `.space n` places n zero words.
 
 ```
 # toggle pin 0 every 100 cycles, 10 times
@@ -126,7 +135,7 @@ clock must be at most 1/8 of the chip clock. `[23:20]` is the opcode and
 
 | Op | Name | Argument | Response |
 |---|---|---|---|
-| `1` | `SET_IMEM` | `addr[6:0]`, `count[19:7]`; then `count` raw 24-bit words, one per transaction | |
+| `1` | `SET_IMEM` | `addr[6:0]`, `count[19:7]`; then `count` raw 24-bit words, one per transaction. The address counts on through all 512 words | |
 | `2` | `RD_REC` | packet index `[9:0]`, `[15]` 0 = low half, 1 = high half | 16 bits of the packet |
 | `3` | `SET_RULE` | `ptr[4:0]`, `count[14:5]`; then `count` raw words (`w3, w2, w1, w0` per rule) | |
 | `4` | `RD_REC_STAT` | | `{stopped, full, 11'b0, count[10:0]}` |
@@ -134,7 +143,7 @@ clock must be at most 1/8 of the chip clock. `[23:20]` is the opcode and
 | `6` | `CTRL` | `[0]` run, `[1]` reset core and recorder, `[2]` clear monitor, `[4]` lock monitor (sticky until chip reset) | |
 | `7` | `FORCE` | `[7:0]` pin values, `[8]` enable (bring-up) | |
 | `8` | `RD_STATUS` | | `{fault[7:0], halted, run, monitor_on, record_full, 11'b0, lock}` |
-| `9` | `RD_IMEM` | address `[6:0]` | instruction word |
+| `9` | `RD_IMEM` | address `[8:0]` | memory word. Memory has one port: if the core is running it pauses for two clocks, which its cycle counter and the record do not see |
 | `A` | `RD_RULE` | word index `[4:0]` | rule word |
 | `D` | `RD_TIME` | | `{cycle[15:0], pc[7:0]}` |
 

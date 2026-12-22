@@ -77,7 +77,7 @@ module tb_top;
     // Waveform stimulus (+stim): stim.hex holds 32-bit events {delay[31:8],
     // value[7:0]}; after the core first runs, wait `delay` clocks, then put
     // `value` on the pins in +smask.  Used for protocol demos (a UART sender).
-    reg  [31:0] stim_ev [0:2047];
+    reg  [31:0] stim_ev [0:16383];
     integer     stim_n = 0, stim_i = 0, stim_wait = -1;
     reg         stim_file = 0, stim_go = 0;
     always @(negedge clk) begin
@@ -326,7 +326,7 @@ module tb_top;
         if ($test$plusargs("stim")) begin
             stim_file = 1;
             $readmemh("stim.hex", stim_ev);
-            for (c = 0; c < 2048; c = c + 1) if (stim_ev[c] !== 32'hxxxxxxxx) stim_n = c + 1;
+            for (c = 0; c < 16384; c = c + 1) if (stim_ev[c] !== 32'hxxxxxxxx) stim_n = c + 1;
         end
 `endif
         $readmemh("host_cmds.hex", cmds);

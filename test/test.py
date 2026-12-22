@@ -333,3 +333,46 @@ async def test_usb_endpoint(dut):
     assert 2 <= turnaround <= 6.5, turnaround
     dut._log.info("usb: %s %s, CRC16 good, %.2f bit times after the token",
                   got["pid"], got["data"].hex(" "), turnaround)
+
+
+# ----------------------------------------------------------------- USB mouse
+#
+# The full device (tools/demo_usb_mouse.py): bus reset, a control read with a
+# SETUP packet, SET_ADDRESS, and a report from the new address.  The host's
+# waveform comes from its run against the model; the pads must then match the
+# model's edge for edge.
+
+@cocotb.test()
+async def test_usb_mouse(dut):
+    sys.path.insert(0, str(ROOT / "tools"))
+    import demo_usb_mouse as demo
+    from wirespec import host, usb
+
+    bus = demo.Bus()
+    report = demo.first_contact(bus)
+
+    cocotb.start_soon(Clock(dut.clk, CLK_NS, unit="ns").start())
+    await reset_dut(dut, usb.J)
+    for cmd in host.load_commands(bus.program.words):
+        await spi_xfer(dut, cmd)
+    await spi_xfer(dut, host.cmd(host.WR_DATA, demo.MOTION))
+    await spi_xfer(dut, host.cmd(host.CTRL, host.CTRL_RUN))
+
+    events, pads = dict(bus.changes), []
+    for t in range(bus.m.cycle):
+        await FallingEdge(dut.clk)
+        if t in events:
+            dut.external.value = events[t]
+        await Timer(1, unit="ns")
+        v = int(dut.uio_in.value) & 3
+        if not pads or pads[-1][1] != v:
+            pads.append((t, v))
+    # The run command reaches the core a few clocks before t = 0, so allow a
+    # small constant offset in what the chip drives.
+    model = bus.pads
+    assert [v for _, v in pads] == [v for _, v in model], "different bus states"
+    worst = max(abs(a - b) for (a, _), (b, _) in zip(pads, model))
+    assert worst <= 8, worst
+    sent = [p for who, p in bus.packets if who == "device"]
+    dut._log.info("usb mouse: %d packets sent, %d bus changes match the model within %d cycles; report %s",
+                  len(sent), len(pads), worst, report.hex(" "))
