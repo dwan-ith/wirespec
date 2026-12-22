@@ -18,6 +18,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 sys.path.insert(0, str(ROOT / "tools"))
 import sim  # noqa: E402
+from wirespec import isa  # noqa: E402
 
 pytestmark = pytest.mark.skipif(
     os.environ.get("WIRESPEC_RTL") != "1" or not sim.available(),
@@ -187,7 +188,7 @@ def test_usb_low_speed_endpoint_on_rtl():
 FAULT_CASES = {"call_overflow": 0x02, "ret_underflow": 0x02, "illegal_op": 0x08}
 
 
-@pytest.mark.parametrize("name", ["memory", "calls", *FAULT_CASES])
+@pytest.mark.parametrize("name", ["memory", "memory_high", "calls", *FAULT_CASES])
 def test_memory_calls_and_faults_replay_exactly(name):
     """LDW/STW, the full call depth, and every core fault, state for state."""
     import cosim_replay as cr

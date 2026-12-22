@@ -24,10 +24,11 @@ TEST = ROOT / "test"
 
 # Full-chip sources, in the order the testbenches expect.
 # Paths with a "/" are relative to test/; the IHP SRAM behavioural model
-# backs the record buffer.
+# backs the record and program memories.
 TOP_SOURCES = ["tt_um_wirespec.v", "ws_core.v", "ws_mon_rule.v", "ws_monitor.v",
                "ws_host.v", "ws_rec.v",
                "sram_model/RM_IHPSG13_1P_256x16_c2_bm_bist.v",
+               "sram_model/RM_IHPSG13_1P_512x16_c2_bm_bist.v",
                "sram_model/RM_IHPSG13_1P_core_behavioral_bm_bist.v"]
 DEFINES = ["-DWS_SIM", "-DSIM", "-DFUNCTIONAL"]
 

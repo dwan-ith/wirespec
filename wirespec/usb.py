@@ -9,7 +9,8 @@ from __future__ import annotations
 
 J, K, SE0 = 0b01, 0b10, 0b00          # pin 0 = D-, pin 1 = D+ (low speed: J is D- high)
 SYNC = [0, 0, 0, 0, 0, 0, 0, 1]
-PID = {"OUT": 0x1, "IN": 0x9, "SETUP": 0xD, "DATA0": 0x3, "DATA1": 0xB, "ACK": 0x2, "NAK": 0xA}
+PID = {"OUT": 0x1, "IN": 0x9, "SETUP": 0xD, "DATA0": 0x3, "DATA1": 0xB, "ACK": 0x2, "NAK": 0xA,
+       "STALL": 0xE}
 
 
 def lsb_first(value: int, n: int) -> list[int]:

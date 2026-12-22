@@ -606,7 +606,7 @@ class Machine:
             self.regs[rd] = self.out_shadow
         elif op in (isa.LDW, isa.STW):
             # First cycle: the memory access.  Second: LDW writes its register.
-            addr = (b + imm) & 0xFF
+            addr = (b + imm) & (isa.IMEM_WORDS - 1)
             if addr >= len(self.mem):
                 raise UnloadedMemory(
                     f"cycle {self.cycle} pc {self.pc}: {isa.OP_NAMES[op]} at address {addr}, "

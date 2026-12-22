@@ -24,9 +24,9 @@ module tb_core;
     integer max_cycles = 20000;
     integer c;
 
-    reg  [23:0] imem [0:255];
+    reg  [23:0] imem [0:511];
     reg  [23:0] mem_rdata;
-    wire [7:0]  mem_addr;
+    wire [8:0]  mem_addr;
     wire        mem_we;
     wire [23:0] mem_wdata;
     always @(posedge clk)
@@ -62,7 +62,8 @@ module tb_core;
         if (!$value$plusargs("max=%d", max_cycles)) max_cycles = 20000;
         if (!$value$plusargs("ext=%h", external)) external = 8'h00;
         $readmemh("program.hex", imem);
-        @(negedge clk); rst_n = 1;
+        repeat (2) @(negedge clk);   // the memory needs a clock to fetch word 0
+        rst_n = 1;
         $display("CYC pc os oe od wire halt fault");
         for (c = 1; c <= max_cycles; c = c + 1) begin
             @(posedge clk);

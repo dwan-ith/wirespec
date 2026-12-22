@@ -24,8 +24,9 @@ VERILOG_SOURCES += $(PWD)/gate_level_netlist.v
 
 endif
 
-# Behavioural model of the IHP SRAM macro (the record buffer), RTL and GL.
+# Behavioural models of the IHP SRAM macros (record and program), RTL and GL.
 VERILOG_SOURCES += $(PWD)/sram_model/RM_IHPSG13_1P_256x16_c2_bm_bist.v
+VERILOG_SOURCES += $(PWD)/sram_model/RM_IHPSG13_1P_512x16_c2_bm_bist.v
 VERILOG_SOURCES += $(PWD)/sram_model/RM_IHPSG13_1P_core_behavioral_bm_bist.v
 
 COMPILE_ARGS += -I$(SRC_DIR)

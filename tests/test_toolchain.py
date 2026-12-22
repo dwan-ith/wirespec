@@ -118,6 +118,12 @@ def test_memory_access_past_the_program_is_an_error():
     m = Machine(isa.assemble("ldw r1, r0, 9\nhalt"), [], [])
     with pytest.raises(UnloadedMemory):
         m.run(5)
-    for bad in ("ldw r1, r0, 256", ".word", ".word 0x1000000", "stw r1, r0, nowhere"):
+    far = isa.assemble("ldw r1, r0, t\nhalt\n.space 300\nt: .word 77")     # data past the code
+    m = Machine(far, [], [])
+    m.run(9)
+    assert m.regs[1] == 77
+    with pytest.raises(isa.AsmError):            # but no jumping there
+        isa.assemble("jmp t\n.space 300\nt: halt")
+    for bad in ("ldw r1, r0, 512", ".word", ".word 0x1000000", "stw r1, r0, nowhere"):
         with pytest.raises(isa.AsmError):
             isa.assemble(bad)

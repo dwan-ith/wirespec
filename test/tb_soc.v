@@ -51,7 +51,8 @@ module tb_soc;
         if (!$value$plusargs("ext=%h", external)) external = 8'h00;
         $readmemh("program.hex", dut.imem);
         $readmemh("rules.hex", dut.monitor.rule_mem);
-        @(negedge clk); rst_n = 1;
+        repeat (2) @(negedge clk);   // the memory needs a clock to fetch word 0
+        rst_n = 1;
         for (c = 1; c <= max_cycles; c = c + 1) begin
             @(posedge clk);
             #1;

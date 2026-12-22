@@ -3,7 +3,7 @@
 //
 // Command (24 bits): [23:20] opcode, [19:0] argument
 //   1 SET_IMEM   addr=arg[6:0], count=arg[19:7]   stream `count` 24-bit words
-//                into the instruction store (auto-increment, 256 words)
+//                into the instruction store (auto-increment, 512 words)
 //   3 SET_RULE   ptr=arg[4:0],  count=arg[14:5]   stream `count` 24-bit words
 //                into the rule store (auto-increment)
 //   5 WR_DATA    arg[15:0]                        host mailbox read by HOST op
@@ -15,7 +15,7 @@
 //                [4] monitor lock (sticky until chip reset)
 //   7 FORCE      arg[7:0] pins, arg[8] enable
 //   8 RD_STATUS
-//   9 RD_IMEM    arg[7:0] address
+//   9 RD_IMEM    arg[8:0] address
 //   A RD_RULE    arg[4:0] word index
 //   D RD_TIME    {cycle[15:0], pc[7:0]}
 module ws_host (
@@ -27,10 +27,10 @@ module ws_host (
     input  wire        mosi,
     output wire        miso,
     output reg         imem_we,
-    output reg  [7:0]  imem_addr,
+    output reg  [8:0]  imem_addr,
     output reg  [23:0] imem_wdata,
     output reg         imem_rd,       // read imem_raddr at the next edge
-    output reg  [7:0]  imem_raddr,
+    output reg  [8:0]  imem_raddr,
     input  wire [23:0] imem_rdata,
     output reg         rule_we,
     output reg  [2:0]  rule_idx,
@@ -58,7 +58,7 @@ module ws_host (
     reg [23:0] shreg;
     reg [23:0] resp;
     reg [5:0]  bitcnt;
-    reg [7:0]  imem_cur;
+    reg [8:0]  imem_cur;
     reg        imem_rd_q;
     reg [4:0]  rule_ptr;
     reg [13:0] remaining;
@@ -110,7 +110,7 @@ module ws_host (
                         imem_we <= 1'b1;
                         imem_addr <= imem_cur;
                         imem_wdata <= cmd_in;
-                        imem_cur <= imem_cur + 8'd1;
+                        imem_cur <= imem_cur + 9'd1;
                         if (remaining <= 14'd1) mode <= 2'd0;
                         remaining <= remaining - 14'd1;
                         resp <= 24'h0;
@@ -126,7 +126,7 @@ module ws_host (
                     end else begin
                         case (op)
                             4'h1: begin
-                                imem_cur <= {1'b0, arg[6:0]};
+                                imem_cur <= {2'b00, arg[6:0]};
                                 remaining <= arg[19:7];
                                 mode <= (arg[19:7] == 0) ? 2'd0 : 2'd1;
                             end
@@ -160,7 +160,7 @@ module ws_host (
                             4'h9: begin
                                 resp <= 24'h0;
                                 imem_rd <= 1'b1;
-                                imem_raddr <= cmd_in[7:0];
+                                imem_raddr <= cmd_in[8:0];
                             end
                             4'hA: resp <= rule_rdata;
                             4'hD: resp <= {cycle_in, pc_in};

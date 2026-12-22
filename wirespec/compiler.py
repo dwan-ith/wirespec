@@ -187,7 +187,7 @@ class _Builder:
             if target not in self.labels:
                 raise lang.WireSpecError(f"undefined label {target}")
             addr = self.labels[target]
-            if addr >= isa.IMEM_WORDS:
+            if addr >= isa.CODE_WORDS:
                 raise lang.WireSpecError(f"label {target} is outside the instruction image")
             self.words[pc] = isa.encode(op, imm=addr)
         return isa.Program(words=list(self.words), source=self.name, labels=dict(self.labels))

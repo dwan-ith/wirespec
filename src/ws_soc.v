@@ -47,9 +47,9 @@ module ws_soc (
                       | (~oe & ext_s2);
 
     // Simulation-only memory with the same timing as the SRAM in the top level.
-    reg  [23:0] imem [0:255];
+    reg  [23:0] imem [0:511];
     reg  [23:0] mem_rdata;
-    wire [7:0]  mem_addr;
+    wire [8:0]  mem_addr;
     wire        mem_we;
     wire [23:0] mem_wdata;
     always @(posedge clk)

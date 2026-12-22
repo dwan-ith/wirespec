@@ -7,7 +7,8 @@
 // Instruction memory is a synchronous single-port RAM outside the core (SRAM
 // macros in the top level).  Each cycle the core presents the address of the
 // next instruction, and mem_rdata holds the current one.  LDW and STW use the
-// port for data in their first cycle and fetch in their second.
+// port for data in their first cycle and fetch in their second.  The PC is 8
+// bits, so code lives in words 0..255; data can be anywhere in the 512.
 module ws_core (
     input  wire        clk,
     input  wire        rst_n,
@@ -24,7 +25,7 @@ module ws_core (
     // memory port: address and write data for the next clock edge; read data
     // is what that edge fetched.  The top level drops ena while the host has
     // the port, and for the cycle after.
-    output reg  [7:0]  mem_addr,
+    output reg  [8:0]  mem_addr,
     output reg         mem_we,
     output wire [23:0] mem_wdata,
     input  wire [23:0] mem_rdata,
@@ -55,7 +56,7 @@ module ws_core (
     reg        ld_busy;        // second cycle of LDW/STW
     reg        ld_we;          // ... LDW: write ld_rd
     reg [2:0]  ld_rd;
-    reg [7:0]  ld_addr;
+    reg [8:0]  ld_addr;
 
     integer i;
 
@@ -73,7 +74,7 @@ module ws_core (
     assign {add_carry, add_result}   = {1'b0, a} + {1'b0, b};
     assign {addi_carry, addi_result} = {1'b0, a} + {1'b0, {4{simm[11]}}, simm};
     assign {sub_borrow, sub_result}  = {1'b0, a} - {1'b0, b};
-    wire [7:0]  data_addr = b[7:0] + imm[7:0];
+    wire [8:0]  data_addr = b[8:0] + imm[8:0];
     wire [15:0] andi_result = a & {4'b0, imm};
     wire [15:0] ori_result = a | {4'b0, imm};
 
@@ -144,7 +145,7 @@ module ws_core (
     assign mem_wdata = {8'h00, a};
     always @* begin
         mem_we = 1'b0;
-        mem_addr = pc_d;
+        mem_addr = {1'b0, pc_d};
         if (rst_n) begin
             if (ena && idle_exec && (op == `OP_LDW || op == `OP_STW)) begin
                 mem_addr = data_addr;

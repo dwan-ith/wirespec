@@ -248,8 +248,8 @@ def check_certificate(cert: dict, *, use_z3: bool = True) -> CheckResult:
     if not words:
         result.error("certificate has no words")
         return result
-    if len(words) > isa.IMEM_WORDS:
-        result.error(f"program is {len(words)} words, image is {isa.IMEM_WORDS}")
+    if len(words) > isa.CODE_WORDS:
+        result.error(f"program is {len(words)} words, image is {isa.CODE_WORDS}")
     if _sha(words) != cert.get("sha256"):
         result.error("sha256 does not match the words")
         return result

@@ -29,7 +29,8 @@ from typing import Iterable, Sequence
 WORD_BITS = 24
 WORD_MASK = (1 << WORD_BITS) - 1
 REG_COUNT = 8
-IMEM_WORDS = 256
+IMEM_WORDS = 512         # instruction memory, shared with LDW/STW data
+CODE_WORDS = 256         # the PC is 8 bits, so code must be in the first 256
 TRACE_DEPTH = 32
 RULE_COUNT = 6
 RULE_WORDS = 4
@@ -179,7 +180,7 @@ def disasm(word: int) -> str:
     if op == DLYI:
         return f"dlyi {imm}"
     if op in (LDW, STW):
-        return f"{name} r{rd}, r{rs}, {imm & 0xFF}"
+        return f"{name} r{rd}, r{rs}, {imm & 0x1FF}"
     if op == WAITP:
         return f"waitp r{rd}, r{rs}, {imm}"
     if op in (NOP, RET, HALT):
@@ -267,6 +268,8 @@ class Assembler:
             if label not in self.labels:
                 raise ValueError(f"undefined label {label}")
             addr = self.labels[label]
+            if addr >= CODE_WORDS:
+                raise ValueError(f"label {label} is at {addr}; code must be below {CODE_WORDS}")
             self.program.words[index] = encode(op, imm=addr)
         for index, label in self.imm_fixups:
             if label not in self.labels:
@@ -291,8 +294,8 @@ def assemble(lines: Sequence[str] | str, source: str = "<asm>") -> Program:
         addi r3, -1            # ADDI takes -2048..4095 (sign-extended)
         jmp loop
         li r1, table           # a label's address as a number
-        ldw r2, r1, 3          # r2 = low 16 bits of memory[(r1 + 3) & 255]
-        stw r2, r0, table      # memory[(r0 + table) & 255] = r2
+        ldw r2, r1, 3          # r2 = low 16 bits of memory[(r1 + 3) & 511]
+        stw r2, r0, table      # memory[(r0 + table) & 511] = r2
         table: .word 0x1234    # data, 16 or 24 bits
         .space 4               # four zero words
 
@@ -368,8 +371,8 @@ def assemble(lines: Sequence[str] | str, source: str = "<asm>") -> Program:
                     args.append("0")
                 need(args, 3, mnemonic)
                 rd, rs, n = reg(args[0]), reg(args[1]), num_or_label(args[2])
-                if not 0 <= n <= 0xFF:
-                    raise ValueError(f"{mnemonic} offset {n} out of range 0..255")
+                if not 0 <= n < IMEM_WORDS:
+                    raise ValueError(f"{mnemonic} offset {n} out of range 0..{IMEM_WORDS - 1}")
                 asm.emit(op, rd=rd, rs=rs, imm=n)
             elif op in (MOV, ADD, SUB, AND, OR, XOR, CMP):
                 need(args, 2, mnemonic)

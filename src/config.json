@@ -41,7 +41,7 @@
   "//": "https://tinytapeout.com/faq/#how-can-i-map-an-additional-external-clock-to-one-of-the-gpios",
   "CLOCK_PORT": "clk",
 
-  "//": "======== Record and instruction memory: four IHP SRAM macros (RM_IHPSG13_1P_256x16_c2_bm_bist) ========",
+  "//": "======== Record and instruction memory: two RM_IHPSG13_1P_256x16_c2_bm_bist, two 512x16 ========",
   "//": "Recipe from TinyTapeout/ttihp-cmos5l-sram-example.  Insert the Project.ExtendPowerStripes",
   "//": "step (librelane_plugin_sram_pdn.py) after the PDN generator.",
   "//": "SramClassic is Classic with an obstruction trimmed from the SRAM LEF: an empty keep-out in the",
@@ -60,9 +60,7 @@
     "RM_IHPSG13_1P_256x16_c2_bm_bist": {
       "instances": {
         "sram_lo": { "location": [3.36, 3.78], "orientation": "FS" },
-        "sram_hi": { "location": [250.64, 3.78], "orientation": "FS" },
-        "imem_lo": { "location": [497.92, 3.78], "orientation": "FS" },
-        "imem_hi": { "location": [745.20, 3.78], "orientation": "FS" }
+        "sram_hi": { "location": [250.64, 3.78], "orientation": "FS" }
       },
       "gds": ["pdk_dir::libs.ref/sg13cmos5l_sram/gds/RM_IHPSG13_1P_256x16_c2_bm_bist.gds"],
       "lef": ["pdk_dir::libs.ref/sg13cmos5l_sram/lef/RM_IHPSG13_1P_256x16_c2_bm_bist.lef"],
@@ -70,6 +68,19 @@
         "*_typ_*": ["pdk_dir::libs.ref/sg13cmos5l_sram/lib/RM_IHPSG13_1P_256x16_c2_bm_bist_typ_1p20V_25C.lib"],
         "*_fast_*": ["pdk_dir::libs.ref/sg13cmos5l_sram/lib/RM_IHPSG13_1P_256x16_c2_bm_bist_fast_1p32V_m55C.lib"],
         "*_slow_*": ["pdk_dir::libs.ref/sg13cmos5l_sram/lib/RM_IHPSG13_1P_256x16_c2_bm_bist_slow_1p08V_125C.lib"]
+      }
+    },
+    "RM_IHPSG13_1P_512x16_c2_bm_bist": {
+      "instances": {
+        "imem_lo": { "location": [497.92, 3.78], "orientation": "FS" },
+        "imem_hi": { "location": [745.20, 3.78], "orientation": "FS" }
+      },
+      "gds": ["pdk_dir::libs.ref/sg13cmos5l_sram/gds/RM_IHPSG13_1P_512x16_c2_bm_bist.gds"],
+      "lef": ["pdk_dir::libs.ref/sg13cmos5l_sram/lef/RM_IHPSG13_1P_512x16_c2_bm_bist.lef"],
+      "lib": {
+        "*_typ_*": ["pdk_dir::libs.ref/sg13cmos5l_sram/lib/RM_IHPSG13_1P_512x16_c2_bm_bist_typ_1p20V_25C.lib"],
+        "*_fast_*": ["pdk_dir::libs.ref/sg13cmos5l_sram/lib/RM_IHPSG13_1P_512x16_c2_bm_bist_fast_1p32V_m55C.lib"],
+        "*_slow_*": ["pdk_dir::libs.ref/sg13cmos5l_sram/lib/RM_IHPSG13_1P_512x16_c2_bm_bist_slow_1p08V_125C.lib"]
       }
     }
   },

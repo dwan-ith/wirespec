@@ -151,6 +151,8 @@ PROGRAMS["memory"] = [
     "buf: .space 5",
     "consts: .word 0x1111 0x8001 0xFFFF 0 0x00FF",
 ]
+# The same with the data above word 255, where the PC cannot go.
+PROGRAMS["memory_high"] = [line.replace("buf:", ".space 250\nbuf:") for line in PROGRAMS["memory"]]
 # Eight nested calls fit; every level returns to the right place.
 PROGRAMS["calls"] = [
     "li r3, 3", "again:", "in r1", "call c1", "addi r3, -1", "jnz again", "halt",
@@ -164,7 +166,7 @@ PROGRAMS["ret_underflow"] = ["in r1", "call sub", "sub: addi r0, 1", "ret"]
 PROGRAMS["illegal_op"] = ["in r1", "addi r0, 5", ".word 0xFC0000", "halt"]
 
 # expected core cycles (rough) so the host keeps the chip clocked long enough
-BUDGET = {"memory": 900, "calls": 400, "call_overflow": 100, "ret_underflow": 100, "illegal_op": 100,
+BUDGET = {"memory": 900, "memory_high": 900, "calls": 400, "call_overflow": 100, "ret_underflow": 100, "illegal_op": 100,
           "inputs": 400, "waits": 6000, "idle": 37500, "long_delays": 80000,
           "overflow": (REC_DEPTH + 90) * 11 + 200}
 
@@ -238,7 +240,7 @@ def compare(program: isa.Program, packets, rtl_states) -> Outcome:
 
 
 def run_case(name: str, seed: int, *, corrupt=None, peek: bool = False) -> Outcome:
-    program = isa.assemble(PROGRAMS[name])
+    program = isa.assemble("\n".join(PROGRAMS[name]))
     host_values = [0x0101 * (k + 1) & 0xFFFF for k in range(16)] if name == "inputs" else []
     depth = REC_DEPTH if name == "overflow" else 80
     cmds, stat_idx = build_commands(program.words, BUDGET[name], host_values, depth=depth)

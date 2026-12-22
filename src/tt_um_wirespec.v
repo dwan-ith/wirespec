@@ -35,10 +35,10 @@ module tt_um_wirespec (
 
     // ---- instruction store
     wire        imem_we, imem_rd;                // host requests
-    wire [7:0]  imem_addr, imem_raddr;
+    wire [8:0]  imem_addr, imem_raddr;
     wire [23:0] imem_wdata;
     wire        core_mem_we;                     // core port
-    wire [7:0]  core_mem_addr;
+    wire [8:0]  core_mem_addr;
     wire [23:0] core_mem_wdata;
     wire [31:0] mem_rdata;
 
@@ -165,24 +165,24 @@ module tt_um_wirespec (
         .count(rec_count), .full(rec_full), .stopped(rec_stopped)
     );
 
-    // Instruction memory: 256 x 24 bits in two more macros (the top byte of
+    // Instruction memory: 512 x 24 bits in two larger macros (the top byte of
     // the second is spare).  It is read on every cycle it is not written.
     wire        mem_wr   = imem_we | core_mem_we;
-    wire [7:0]  mem_addr = imem_we ? imem_addr : imem_rd ? imem_raddr : core_mem_addr;
+    wire [8:0]  mem_addr = imem_we ? imem_addr : imem_rd ? imem_raddr : core_mem_addr;
     wire [31:0] mem_din  = {8'h00, imem_we ? imem_wdata : core_mem_wdata};
-    RM_IHPSG13_1P_256x16_c2_bm_bist imem_lo (
+    RM_IHPSG13_1P_512x16_c2_bm_bist imem_lo (
         .A_CLK(clk), .A_MEN(1'b1), .A_WEN(mem_wr), .A_REN(~mem_wr),
         .A_ADDR(mem_addr), .A_DIN(mem_din[15:0]), .A_DLY(1'b1),
         .A_DOUT(mem_rdata[15:0]), .A_BM(16'hFFFF),
         .A_BIST_CLK(1'b0), .A_BIST_EN(1'b0), .A_BIST_MEN(1'b0), .A_BIST_WEN(1'b0),
-        .A_BIST_REN(1'b0), .A_BIST_ADDR(8'd0), .A_BIST_DIN(16'd0), .A_BIST_BM(16'd0)
+        .A_BIST_REN(1'b0), .A_BIST_ADDR(9'd0), .A_BIST_DIN(16'd0), .A_BIST_BM(16'd0)
     );
-    RM_IHPSG13_1P_256x16_c2_bm_bist imem_hi (
+    RM_IHPSG13_1P_512x16_c2_bm_bist imem_hi (
         .A_CLK(clk), .A_MEN(1'b1), .A_WEN(mem_wr), .A_REN(~mem_wr),
         .A_ADDR(mem_addr), .A_DIN(mem_din[31:16]), .A_DLY(1'b1),
         .A_DOUT(mem_rdata[31:16]), .A_BM(16'hFFFF),
         .A_BIST_CLK(1'b0), .A_BIST_EN(1'b0), .A_BIST_MEN(1'b0), .A_BIST_WEN(1'b0),
-        .A_BIST_REN(1'b0), .A_BIST_ADDR(8'd0), .A_BIST_DIN(16'd0), .A_BIST_BM(16'd0)
+        .A_BIST_REN(1'b0), .A_BIST_ADDR(9'd0), .A_BIST_DIN(16'd0), .A_BIST_BM(16'd0)
     );
 
     // The record buffer: two IHP 256x16 SRAM macros side by side.  The
