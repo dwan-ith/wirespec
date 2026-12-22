@@ -41,7 +41,7 @@
   "//": "https://tinytapeout.com/faq/#how-can-i-map-an-additional-external-clock-to-one-of-the-gpios",
   "CLOCK_PORT": "clk",
 
-  "//": "======== Record buffer: two IHP SRAM macros (RM_IHPSG13_1P_256x16_c2_bm_bist) ========",
+  "//": "======== Record and instruction memory: four IHP SRAM macros (RM_IHPSG13_1P_256x16_c2_bm_bist) ========",
   "//": "Recipe from TinyTapeout/ttihp-cmos5l-sram-example.  Insert the Project.ExtendPowerStripes",
   "//": "step (librelane_plugin_sram_pdn.py) after the PDN generator.",
   "//": "SramClassic is Classic with an obstruction trimmed from the SRAM LEF: an empty keep-out in the",
@@ -53,14 +53,16 @@
     "substituting_steps": { "+OpenROAD.GeneratePDN": "Project.ExtendPowerStripes" }
   },
 
-  "//": "Both macros sit at the bottom left, flipped (FS) so their pins face up towards the logic.",
-  "//": "x = 3.36 + n * 11.24 um puts each macro's power columns under the PDN stripes; the second",
-  "//": "macro is n = 22 columns along (macro width 236.8 um).",
+  "//": "The macros sit in a row at the bottom left, flipped (FS) so their pins face up towards the logic.",
+  "//": "x = 3.36 + n * 11.24 um puts each macro's power columns under the PDN stripes; each",
+  "//": "macro is n = 22 columns after the last (macro width 236.8 um).",
   "MACROS": {
     "RM_IHPSG13_1P_256x16_c2_bm_bist": {
       "instances": {
         "sram_lo": { "location": [3.36, 3.78], "orientation": "FS" },
-        "sram_hi": { "location": [250.64, 3.78], "orientation": "FS" }
+        "sram_hi": { "location": [250.64, 3.78], "orientation": "FS" },
+        "imem_lo": { "location": [497.92, 3.78], "orientation": "FS" },
+        "imem_hi": { "location": [745.20, 3.78], "orientation": "FS" }
       },
       "gds": ["pdk_dir::libs.ref/sg13cmos5l_sram/gds/RM_IHPSG13_1P_256x16_c2_bm_bist.gds"],
       "lef": ["pdk_dir::libs.ref/sg13cmos5l_sram/lef/RM_IHPSG13_1P_256x16_c2_bm_bist.lef"],
@@ -76,7 +78,11 @@
     "sram_lo VPWR VGND VDD! VSS!",
     "sram_lo VPWR VGND VDDARRAY! VSS!",
     "sram_hi VPWR VGND VDD! VSS!",
-    "sram_hi VPWR VGND VDDARRAY! VSS!"
+    "sram_hi VPWR VGND VDDARRAY! VSS!",
+    "imem_lo VPWR VGND VDD! VSS!",
+    "imem_lo VPWR VGND VDDARRAY! VSS!",
+    "imem_hi VPWR VGND VDD! VSS!",
+    "imem_hi VPWR VGND VDDARRAY! VSS!"
   ],
 
   "//": "PDN: the macros are powered by ExtendPowerStripes, not pdngen (see src/pdn_cfg.tcl).",

@@ -1,11 +1,14 @@
 `include "ws_pkg.vh"
 
 // WS-24 core: a deterministic single-issue machine.  Every instruction retires
-// in one cycle except DLYI/DLYR (n cycles), WAITP (until match or timeout) and
-// HALT.  The reference model in wirespec/model.py is the oracle.
-module ws_core #(
-    parameter IMEM_WORDS = 64
-) (
+// in one cycle except LDW/STW (2 cycles), DLYI/DLYR (n cycles), WAITP (until
+// match or timeout) and HALT.  The model in wirespec/model.py is the oracle.
+//
+// Instruction memory is a synchronous single-port RAM outside the core (SRAM
+// macros in the top level).  Each cycle the core presents the address of the
+// next instruction, and mem_rdata holds the current one.  LDW and STW use the
+// port for data in their first cycle and fetch in their second.
+module ws_core (
     input  wire        clk,
     input  wire        rst_n,
     input  wire        ena,
@@ -18,13 +21,13 @@ module ws_core #(
     output reg  [7:0]  fault,
     output reg  [15:0] cycle_lo,
     output reg  [7:0]  pc,
-    // instruction store write port (host)
-    input  wire        imem_we,
-    input  wire [7:0]  imem_addr,
-    input  wire [23:0] imem_wdata,
-    // instruction store read port (host)
-    input  wire [7:0]  imem_raddr,
-    output wire [23:0] imem_rdata,
+    // memory port: address and write data for the next clock edge; read data
+    // is what that edge fetched.  The top level drops ena while the host has
+    // the port, and for the cycle after.
+    output reg  [7:0]  mem_addr,
+    output reg         mem_we,
+    output wire [23:0] mem_wdata,
+    input  wire [23:0] mem_rdata,
     // host mailbox
     input  wire [15:0] host_data,
     // monitor control
@@ -40,8 +43,6 @@ module ws_core #(
     output wire [31:0] cycle_full
 );
 
-    localparam IMEM_AW = $clog2(IMEM_WORDS);
-    reg [23:0] imem [0:IMEM_WORDS-1];
     reg [15:0] regs [0:7];
     reg        z, c;
     reg [31:0] cycle;
@@ -50,12 +51,15 @@ module ws_core #(
     reg [7:0]  wait_mask, wait_value;
     reg [11:0] wait_timeout, wait_count;
     reg [7:0]  stack [0:7];
-    reg [2:0]  sp;
-    reg        sp_valid;
+    reg [3:0]  sp;             // number of entries, 0..8
+    reg        ld_busy;        // second cycle of LDW/STW
+    reg        ld_we;          // ... LDW: write ld_rd
+    reg [2:0]  ld_rd;
+    reg [7:0]  ld_addr;
 
     integer i;
 
-    wire [23:0] word = imem[pc[IMEM_AW-1:0]];
+    wire [23:0] word = mem_rdata;
     wire [5:0]  op   = word[23:18];
     wire [2:0]  rd   = word[17:15];
     wire [2:0]  rs   = word[14:12];
@@ -64,13 +68,15 @@ module ws_core #(
     wire [15:0] a = regs[rd];
     wire [15:0] b = regs[rs];
     wire signed [11:0] simm = imm;
-    wire [15:0] add_result = a + b;
-    wire [15:0] addi_result = a + {{4{simm[11]}}, simm};
-    wire [15:0] sub_result = a - b;
+    wire [15:0] add_result, addi_result, sub_result;
+    wire        add_carry, addi_carry, sub_borrow;
+    assign {add_carry, add_result}   = {1'b0, a} + {1'b0, b};
+    assign {addi_carry, addi_result} = {1'b0, a} + {1'b0, {4{simm[11]}}, simm};
+    assign {sub_borrow, sub_result}  = {1'b0, a} - {1'b0, b};
+    wire [7:0]  data_addr = b[7:0] + imm[7:0];
     wire [15:0] andi_result = a & {4'b0, imm};
     wire [15:0] ori_result = a | {4'b0, imm};
 
-    assign imem_rdata = imem[imem_raddr[IMEM_AW-1:0]];
     assign cycle_full = cycle;
 
     // ---- replay record.  Every value the core takes from outside the chip
@@ -84,7 +90,7 @@ module ws_core #(
     wire wait_timeout_now = (wait_timeout != 0) && (wait_count + 12'd1 >= wait_timeout);
     always @* begin
         rec_ev = 1'b0; rec_kind = 3'd0; rec_payload = 16'h0000;
-        if (!halted && delay_left == 0) begin
+        if (!halted && delay_left == 0 && !ld_busy) begin
             if (waiting) begin
                 if (wait_match_now) begin
                     rec_ev = 1'b1; rec_kind = 3'd3; rec_payload = {pc, 8'h01};
@@ -104,20 +110,54 @@ module ws_core #(
         end
     end
 
-    // Host-visible instruction store port.  Decoupled from execution so the
-    // program can be loaded over SPI while the core is held stopped.
-    always @(posedge clk) begin
-        if (imem_we) imem[imem_addr[IMEM_AW-1:0]] <= imem_wdata;
+    wire [7:0] next_pc_default = pc + 8'd1;
+    wire [3:0] sp_dec = sp - 4'd1;
+    wire       idle_exec = !halted && !ld_busy && delay_left == 0 && !waiting;
+    wire       pin_match = (pins_sync & a[7:0]) == (b[7:0] & a[7:0]);
+
+    // ---- next PC, combinational: it is the fetch address.
+    reg [7:0] pc_d;
+    always @* begin
+        pc_d = pc;
+        if (!rst_n) pc_d = 8'd0;
+        else if (ena && !halted && !ld_busy && delay_left == 0) begin
+            if (waiting) begin
+                if (wait_match_now || wait_timeout_now) pc_d = next_pc_default;
+            end else begin
+                pc_d = next_pc_default;
+                case (op)
+                    `OP_JMP:   pc_d = imm[7:0];
+                    `OP_JZ:    if (z)  pc_d = imm[7:0];
+                    `OP_JNZ:   if (!z) pc_d = imm[7:0];
+                    `OP_JC:    if (c)  pc_d = imm[7:0];
+                    `OP_CALL:  pc_d = (sp == 4'd8) ? pc : imm[7:0];
+                    `OP_RET:   pc_d = (sp == 4'd0) ? pc : stack[sp_dec[2:0]];
+                    `OP_WAITP: if (!pin_match) pc_d = pc;
+                    default:   if (op > `OP_LAST) pc_d = pc;
+                endcase
+            end
+        end
     end
 
-    wire [7:0] next_pc_default = pc + 8'd1;
-    reg  [7:0] next_pc;
-    reg        take_call, take_ret, do_halt;
+    // ---- memory port.  A stalled LDW repeats its read, so its data is there
+    // when the core steps again.
+    assign mem_wdata = {8'h00, a};
+    always @* begin
+        mem_we = 1'b0;
+        mem_addr = pc_d;
+        if (rst_n) begin
+            if (ena && idle_exec && (op == `OP_LDW || op == `OP_STW)) begin
+                mem_addr = data_addr;
+                mem_we = (op == `OP_STW);
+            end else if (!ena && ld_busy) mem_addr = ld_addr;
+        end
+    end
 
     always @(posedge clk) begin
         if (!rst_n) begin
             pc <= 0; cycle <= 0; delay_left <= 0; waiting <= 0;
-            z <= 0; c <= 0; halted <= 0; fault <= 0; sp <= 0; sp_valid <= 0;
+            z <= 0; c <= 0; halted <= 0; fault <= 0; sp <= 0;
+            ld_busy <= 0; ld_we <= 0; ld_rd <= 0; ld_addr <= 0;
             out_shadow <= 0; oe <= 0; od <= 0;
             mon_en <= 0; mon_clr <= 0; emit_we <= 0; emit_val <= 0;
             cycle_lo <= 0;
@@ -127,49 +167,44 @@ module ws_core #(
             mon_clr <= 0;
             cycle <= cycle + 1;
             cycle_lo <= cycle[15:0];
+            pc <= pc_d;
 
             if (!halted) begin
-                if (delay_left != 0) begin
+                if (ld_busy) begin
+                    ld_busy <= 0;
+                    if (ld_we) regs[ld_rd] <= mem_rdata[15:0];
+                end else if (delay_left != 0) begin
                     delay_left <= delay_left - 1;
                 end else if (waiting) begin
                     wait_count <= wait_count + 1;
-                    if ((pins_sync & wait_mask) == (wait_value & wait_mask)) begin
-                        waiting <= 0;
-                        pc <= next_pc_default;
-                    end else if (wait_timeout != 0 && wait_count + 1 >= wait_timeout) begin
+                    if (wait_match_now) waiting <= 0;
+                    else if (wait_timeout_now) begin
                         waiting <= 0;
                         fault[0] <= 1;
-                        pc <= next_pc_default;
                     end
                 end else begin
-                    next_pc = next_pc_default;
-                    take_call = 0; take_ret = 0; do_halt = 0;
                     case (op)
-                        `OP_NOP: ;
+                        `OP_NOP, `OP_JMP, `OP_JZ, `OP_JNZ, `OP_JC: ;
                         `OP_LI:    regs[rd] <= {1'b0, imm15};
                         `OP_MOV:   regs[rd] <= b;
-                        `OP_ADD: begin regs[rd] <= add_result; z <= (add_result == 0); c <= (a > 16'hFFFF - b); end
-                        `OP_SUB: begin regs[rd] <= sub_result; z <= (sub_result == 0); c <= (a < b); end
+                        `OP_ADD: begin regs[rd] <= add_result; z <= (add_result == 0); c <= add_carry; end
+                        `OP_SUB: begin regs[rd] <= sub_result; z <= (sub_result == 0); c <= sub_borrow; end
                         `OP_AND: begin regs[rd] <= a & b; z <= ((a & b) == 0); end
                         `OP_OR:  begin regs[rd] <= a | b; z <= ((a | b) == 0); end
                         `OP_XOR: begin regs[rd] <= a ^ b; z <= ((a ^ b) == 0); end
                         `OP_SHL: begin regs[rd] <= a << imm[3:0]; z <= ((a << imm[3:0]) == 0); end
                         `OP_SHR: begin regs[rd] <= a >> imm[3:0]; z <= ((a >> imm[3:0]) == 0); end
-                        `OP_ADDI: begin regs[rd] <= addi_result; z <= (addi_result == 0); c <= (a > 16'hFFFF - {{4{simm[11]}}, simm}); end
+                        `OP_ADDI: begin regs[rd] <= addi_result; z <= (addi_result == 0); c <= addi_carry; end
                         `OP_ANDI: begin regs[rd] <= andi_result; z <= (andi_result == 0); end
                         `OP_ORI:  begin regs[rd] <= ori_result; z <= (ori_result == 0); end
-                        `OP_CMP:  begin z <= (sub_result == 0); c <= (a < b); end
-                        `OP_JMP:  next_pc = imm[7:0];
-                        `OP_JZ:   if (z) next_pc = imm[7:0];
-                        `OP_JNZ:  if (!z) next_pc = imm[7:0];
-                        `OP_JC:   if (c) next_pc = imm[7:0];
+                        `OP_CMP:  begin z <= (sub_result == 0); c <= sub_borrow; end
                         `OP_CALL: begin
-                            if (sp_valid && sp == 3'd7) begin fault[1] <= 1; halted <= 1; end
-                            else begin stack[sp] <= next_pc_default; sp <= sp + 1; sp_valid <= 1; next_pc = imm[7:0]; end
+                            if (sp == 4'd8) begin fault[1] <= 1; halted <= 1; end
+                            else begin stack[sp[2:0]] <= next_pc_default; sp <= sp + 4'd1; end
                         end
                         `OP_RET: begin
-                            if (!sp_valid) begin fault[1] <= 1; halted <= 1; end
-                            else begin sp <= sp - 1; next_pc = stack[sp - 1]; if (sp == 0) sp_valid <= 0; end
+                            if (sp == 4'd0) begin fault[1] <= 1; halted <= 1; end
+                            else sp <= sp_dec;
                         end
                         `OP_SETP:  out_shadow <= imm[7:0];
                         `OP_SETM:  oe <= imm[7:0];
@@ -186,12 +221,7 @@ module ws_core #(
                             wait_value <= b[7:0];
                             wait_timeout <= imm;
                             wait_count <= 0;
-                            if ((pins_sync & a[7:0]) == (b[7:0] & a[7:0])) begin
-                                // condition already true: retire now
-                            end else begin
-                                waiting <= 1;
-                                next_pc = pc; // hold
-                            end
+                            if (!pin_match) waiting <= 1;   // else retire now
                         end
                         `OP_EMIT: begin emit_we <= 1; emit_val <= imm[7:0]; end
                         `OP_MON: begin
@@ -201,10 +231,13 @@ module ws_core #(
                         end
                         `OP_HOST: regs[rd] <= host_data;
                         `OP_GETP: regs[rd] <= out_shadow;
+                        `OP_LDW, `OP_STW: begin
+                            ld_busy <= 1; ld_we <= (op == `OP_LDW);
+                            ld_rd <= rd; ld_addr <= data_addr;
+                        end
                         `OP_HALT: begin halted <= 1; end
-                        default: begin fault[2] <= 1; halted <= 1; end
+                        default: begin fault[3] <= 1; halted <= 1; end
                     endcase
-                    pc <= next_pc;
                 end
             end
         end

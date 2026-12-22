@@ -201,7 +201,7 @@ def run_rtl(error_pct: float = 0.0, **kw) -> dict:
         ev.append((t - now) << 8 | s)
         now = t
     (cr.TEST / "stim.hex").write_text("\n".join(f"{e:08x}" for e in ev) + "\n")
-    cmds, stat_idx = cr.build_commands(program.words, h["marks"]["end"], [])
+    cmds, stat_idx = cr.build_commands(program.words, h["marks"]["end"], [], depth=80)
     (cr.TEST / "host_cmds.hex").write_text("\n".join(f"{c & 0xFFFFFF:06x}" for c in cmds) + "\n")
     proc = sim.run("tb_top.v", sim.TOP_SOURCES, ["+stim", "+ext=01", "+smask=03"], "tb_demo_usb")
     resp, pads = [], []

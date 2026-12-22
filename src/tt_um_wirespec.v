@@ -12,9 +12,7 @@
 //   uo_out[3] fault (sticky)
 //   uo_out[7:4] fault[3:0]
 //   uio[7:0]  eight protocol pins (push-pull / open-drain, bidirectional)
-module tt_um_wirespec #(
-    parameter IMEM_WORDS = 64
-) (
+module tt_um_wirespec (
     input  wire [7:0] ui_in,
     output wire [7:0] uo_out,
     input  wire [7:0] uio_in,
@@ -36,9 +34,13 @@ module tt_um_wirespec #(
     wire        mon_lock;
 
     // ---- instruction store
-    wire        imem_we;
+    wire        imem_we, imem_rd;                // host requests
     wire [7:0]  imem_addr, imem_raddr;
-    wire [23:0] imem_wdata, imem_rdata;
+    wire [23:0] imem_wdata;
+    wire        core_mem_we;                     // core port
+    wire [7:0]  core_mem_addr;
+    wire [23:0] core_mem_wdata;
+    wire [31:0] mem_rdata;
 
     // ---- rules
     wire        rule_we;
@@ -85,7 +87,19 @@ module tt_um_wirespec #(
 
     wire all_stop  = core_halted | mon_halt;
     wire rst_n_eff = rst_n & ~host_rst;
-    wire ena_eff   = ena & run & ~all_stop;
+
+    // Instruction memory has one port.  A host access takes it for a cycle and
+    // leaves the core without its instruction for the next, so the core (with
+    // the synchroniser and monitor) pauses for both.  Steps, not clocks, are
+    // what the record counts, so a pause does not disturb replay.
+    wire       host_mem = imem_we | imem_rd;
+    reg        host_mem_q;
+    always @(posedge clk or negedge rst_n) begin
+        if (!rst_n) host_mem_q <= 1'b1;
+        else        host_mem_q <= host_mem;
+    end
+    wire       mem_stall = host_mem | host_mem_q;
+    wire       ena_eff   = ena & run & ~all_stop & ~mem_stall;
 
     // pad value: host force_pins overrides, otherwise the pad input pin
     wire [7:0]  pin_wire = force_en ? force_pins : uio_in;
@@ -95,7 +109,7 @@ module tt_um_wirespec #(
     // pad value), so a run is deterministic per step.  Pins the chip drives
     // are taken from its own output registers with no added latency.
     reg  [7:0]  ext_s1, ext_s2;
-    wire        sync_en = ~rst_n_eff | (ena & ~all_stop);
+    wire        sync_en = ~rst_n_eff | (ena & ~all_stop & ~mem_stall);
     always @(posedge clk) begin
         if (sync_en) begin
             ext_s1 <= pin_wire;
@@ -114,13 +128,13 @@ module tt_um_wirespec #(
         end
     endgenerate
 
-    ws_core #(.IMEM_WORDS(IMEM_WORDS)) core (
+    ws_core core (
         .clk(clk), .rst_n(rst_n_eff), .ena(ena_eff),
         .pins_sync(pin_in), .pins_wire(pin_in),
         .out_shadow(out_shadow), .oe(oe), .od(od),
         .halted(core_halted), .fault(fault), .cycle_lo(cycle_lo), .pc(pc),
-        .imem_we(imem_we), .imem_addr(imem_addr), .imem_wdata(imem_wdata),
-        .imem_raddr(imem_raddr), .imem_rdata(imem_rdata),
+        .mem_addr(core_mem_addr), .mem_we(core_mem_we), .mem_wdata(core_mem_wdata),
+        .mem_rdata(mem_rdata[23:0]),
         .host_data(host_data),
         .mon_en(core_mon_en), .mon_clr(core_mon_clr),
         .emit_we(core_emit_we), .emit_val(core_emit_val),
@@ -129,7 +143,7 @@ module tt_um_wirespec #(
     );
 
     ws_monitor monitor (
-        .clk(clk), .rst_n(rst_n_eff), .ena(ena & ~all_stop),
+        .clk(clk), .rst_n(rst_n_eff), .ena(ena & ~all_stop & ~mem_stall),
         .pins(pin_in), .cycle(cycle_lo), .pc(pc),
         .mon_en(mon_en_eff), .mon_clr(mon_clr_eff),
         .rule_we(rule_we), .rule_idx(rule_idx), .rule_wsel(rule_wsel),
@@ -149,6 +163,26 @@ module tt_um_wirespec #(
         .sram_men(sram_men), .sram_wen(sram_wen), .sram_ren(sram_ren),
         .sram_addr(sram_addr), .sram_din(sram_din), .sram_dout(sram_dout),
         .count(rec_count), .full(rec_full), .stopped(rec_stopped)
+    );
+
+    // Instruction memory: 256 x 24 bits in two more macros (the top byte of
+    // the second is spare).  It is read on every cycle it is not written.
+    wire        mem_wr   = imem_we | core_mem_we;
+    wire [7:0]  mem_addr = imem_we ? imem_addr : imem_rd ? imem_raddr : core_mem_addr;
+    wire [31:0] mem_din  = {8'h00, imem_we ? imem_wdata : core_mem_wdata};
+    RM_IHPSG13_1P_256x16_c2_bm_bist imem_lo (
+        .A_CLK(clk), .A_MEN(1'b1), .A_WEN(mem_wr), .A_REN(~mem_wr),
+        .A_ADDR(mem_addr), .A_DIN(mem_din[15:0]), .A_DLY(1'b1),
+        .A_DOUT(mem_rdata[15:0]), .A_BM(16'hFFFF),
+        .A_BIST_CLK(1'b0), .A_BIST_EN(1'b0), .A_BIST_MEN(1'b0), .A_BIST_WEN(1'b0),
+        .A_BIST_REN(1'b0), .A_BIST_ADDR(8'd0), .A_BIST_DIN(16'd0), .A_BIST_BM(16'd0)
+    );
+    RM_IHPSG13_1P_256x16_c2_bm_bist imem_hi (
+        .A_CLK(clk), .A_MEN(1'b1), .A_WEN(mem_wr), .A_REN(~mem_wr),
+        .A_ADDR(mem_addr), .A_DIN(mem_din[31:16]), .A_DLY(1'b1),
+        .A_DOUT(mem_rdata[31:16]), .A_BM(16'hFFFF),
+        .A_BIST_CLK(1'b0), .A_BIST_EN(1'b0), .A_BIST_MEN(1'b0), .A_BIST_WEN(1'b0),
+        .A_BIST_REN(1'b0), .A_BIST_ADDR(8'd0), .A_BIST_DIN(16'd0), .A_BIST_BM(16'd0)
     );
 
     // The record buffer: two IHP 256x16 SRAM macros side by side.  The
@@ -174,7 +208,7 @@ module tt_um_wirespec #(
         .sclk(host_sclk), .cs_n(host_cs_n), .mosi(host_mosi),
         .miso(uo_out[0]),
         .imem_we(imem_we), .imem_addr(imem_addr), .imem_wdata(imem_wdata),
-        .imem_raddr(imem_raddr), .imem_rdata(imem_rdata),
+        .imem_rd(imem_rd), .imem_raddr(imem_raddr), .imem_rdata(mem_rdata[23:0]),
         .rule_we(rule_we), .rule_idx(rule_idx), .rule_wsel(rule_wsel),
         .rule_data(rule_data), .rule_raddr(rule_raddr), .rule_rdata(rule_rdata),
         .run(run), .host_rst(host_rst), .mon_clr(host_mon_clr),

@@ -2,17 +2,12 @@
 
 // Core + Temporal Contract Monitor.  (Host, trace and pin pads are added by
 // the Tiny Tapeout top level.)
-module ws_soc #(
-    parameter IMEM_WORDS = 64
-) (
+module ws_soc (
     input  wire        clk,
     input  wire        rst_n,
     input  wire        ena,
     input  wire [7:0]  pins_wire,
     input  wire [15:0] host_data,
-    input  wire        imem_we,
-    input  wire [7:0]  imem_addr,
-    input  wire [23:0] imem_wdata,
     output wire [7:0]  out_shadow,
     output wire [7:0]  oe,
     output wire [7:0]  od,
@@ -51,12 +46,22 @@ module ws_soc #(
                       | (oe &  od & out_shadow & ext_s2)
                       | (~oe & ext_s2);
 
-    ws_core #(.IMEM_WORDS(IMEM_WORDS)) core (
+    // Simulation-only memory with the same timing as the SRAM in the top level.
+    reg  [23:0] imem [0:255];
+    reg  [23:0] mem_rdata;
+    wire [7:0]  mem_addr;
+    wire        mem_we;
+    wire [23:0] mem_wdata;
+    always @(posedge clk)
+        if (mem_we) imem[mem_addr] <= mem_wdata;
+        else mem_rdata <= imem[mem_addr];
+
+    ws_core core (
         .clk(clk), .rst_n(rst_n), .ena(ena & ~all_stop),
         .pins_sync(pin_in), .pins_wire(pin_in),
         .out_shadow(out_shadow), .oe(oe), .od(od),
         .halted(core_halted), .fault(fault), .cycle_lo(cycle_lo), .pc(pc),
-        .imem_we(imem_we), .imem_addr(imem_addr), .imem_wdata(imem_wdata),
+        .mem_addr(mem_addr), .mem_we(mem_we), .mem_wdata(mem_wdata), .mem_rdata(mem_rdata),
         .host_data(host_data),
         .mon_en(mon_en), .mon_clr(mon_clr),
         .emit_we(emit_we), .emit_val(emit_val)

@@ -116,8 +116,56 @@ PROGRAMS: dict[str, list[str]] = {
     ],
 }
 
+# LDW/STW: build a table from pin samples, read it back through a pointer with
+# an offset, and overwrite an instruction (the TOG1 mask) before running it.
+PROGRAMS["memory"] = [
+    "setm 0x01",
+    "li r6, 6",
+    "outer:",
+    "li r2, buf",
+    "li r3, 5",
+    "fill:",
+    "in r1",
+    "shl r1, 7",
+    "stw r1, r2",
+    "addi r2, 1",
+    "addi r3, -1",
+    "jnz fill",
+    "li r3, 5",
+    "li r2, 4",
+    "sum:",
+    "ldw r4, r2, buf",
+    "add r5, r4",
+    "ldw r4, r2, consts",
+    "xor r5, r4",
+    "addi r2, -1",
+    "addi r3, -1",
+    "jnz sum",
+    "ldw r7, r0, patch",     # copy an instruction's low half ...
+    "stw r7, r0, target",    # ... over a NOP: upper byte 0 keeps it a NOP
+    "target: nop",
+    "patch: tog1 0x01",
+    "addi r6, -1",
+    "jnz outer",
+    "halt",
+    "buf: .space 5",
+    "consts: .word 0x1111 0x8001 0xFFFF 0 0x00FF",
+]
+# Eight nested calls fit; every level returns to the right place.
+PROGRAMS["calls"] = [
+    "li r3, 3", "again:", "in r1", "call c1", "addi r3, -1", "jnz again", "halt",
+    *[line for n in range(1, 8) for line in (f"c{n}:", f"addi r0, {n}", f"call c{n + 1}", "add r0, r1", "ret")],
+    "c8:", "xor r0, r1", "ret",
+]
+# Faults: a ninth nested call, RET with nothing to return to (after a call has
+# been made), and an undefined opcode.  The frozen chip gets all three wrong.
+PROGRAMS["call_overflow"] = ["in r1", "deeper:", "addi r0, 1", "call deeper", "halt"]
+PROGRAMS["ret_underflow"] = ["in r1", "call sub", "sub: addi r0, 1", "ret"]
+PROGRAMS["illegal_op"] = ["in r1", "addi r0, 5", ".word 0xFC0000", "halt"]
+
 # expected core cycles (rough) so the host keeps the chip clocked long enough
-BUDGET = {"inputs": 400, "waits": 6000, "idle": 37500, "long_delays": 80000,
+BUDGET = {"memory": 900, "calls": 400, "call_overflow": 100, "ret_underflow": 100, "illegal_op": 100,
+          "inputs": 400, "waits": 6000, "idle": 37500, "long_delays": 80000,
           "overflow": (REC_DEPTH + 90) * 11 + 200}
 
 
@@ -189,11 +237,15 @@ def compare(program: isa.Program, packets, rtl_states) -> Outcome:
     return out
 
 
-def run_case(name: str, seed: int, *, corrupt=None) -> Outcome:
+def run_case(name: str, seed: int, *, corrupt=None, peek: bool = False) -> Outcome:
     program = isa.assemble(PROGRAMS[name])
     host_values = [0x0101 * (k + 1) & 0xFFFF for k in range(16)] if name == "inputs" else []
-    cmds, stat_idx = build_commands(program.words, BUDGET[name], host_values)
-    speriod = {"inputs": 23, "waits": 97, "idle": 331, "long_delays": 2111, "overflow": 13}[name]
+    depth = REC_DEPTH if name == "overflow" else 80
+    cmds, stat_idx = build_commands(program.words, BUDGET[name], host_values, depth=depth)
+    if peek:   # the host reads instruction memory while the program runs
+        first = cmds.index(host.cmd(host.CTRL, host.CTRL_RUN)) + 1
+        cmds[first:stat_idx] = [host.cmd(host.RD_IMEM, i % len(program.words)) for i in range(stat_idx - first)]
+    speriod = {"inputs": 23, "waits": 97, "idle": 331, "long_delays": 2111, "overflow": 13}.get(name, 17)
     resp, states = run_rtl(cmds, seed, smask=0x0E, speriod=speriod)
     words, info = read_record(resp, stat_idx)
     if corrupt is not None:
@@ -201,6 +253,7 @@ def run_case(name: str, seed: int, *, corrupt=None) -> Outcome:
     packets = replay.decode(words)
     out = compare(program, packets, states)
     out.name = name
+    out.resp = resp[:stat_idx]  # type: ignore[attr-defined]
     out.packets = len(words)
     out.rtl_info = info  # type: ignore[attr-defined]
     out.rtl_states = states  # type: ignore[attr-defined]

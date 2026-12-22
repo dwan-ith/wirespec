@@ -27,6 +27,10 @@ from typing import Callable, Iterable, Sequence
 from . import isa
 
 
+class UnloadedMemory(Exception):
+    """LDW/STW outside the loaded image, where the chip's memory is undefined."""
+
+
 @dataclass
 class Pin:
     name: str
@@ -186,6 +190,8 @@ class Machine:
             raise ValueError(f"at most {isa.RULE_COUNT} rules")
         for i, rule in enumerate(self.rules):
             rule.index = i
+        # Instruction memory, private to this machine: STW writes it.
+        self.mem = list(self.program.words)
         self.clock_hz = clock_hz
         self.history_depth = max(history_depth, 1)
 
@@ -206,6 +212,7 @@ class Machine:
         # monitor nor clear its sticky failures.  Only reset clears the lock.
         self.monitor_locked = False
         self.delay_left = 0
+        self.ld_busy: tuple[int, int] | None = None   # second cycle of LDW/STW: (rd or -1, value)
         self.waiting = False
         self.wait_mask = 0
         self.wait_value = 0
@@ -470,11 +477,11 @@ class Machine:
         return (self.pins_sync >> pin) & 1
 
     def _execute(self) -> None:
-        if self.pc >= len(self.program.words):
+        if self.pc >= len(self.mem):
             self.fault |= 0x8
             self.halted = True
             return
-        word = self.program.words[self.pc]
+        word = self.mem[self.pc]
         op, rd, rs, imm = isa.decode(word)
         next_pc = (self.pc + 1) & 0xFF
         a = self.regs[rd]
@@ -597,6 +604,18 @@ class Machine:
             self.halted = True
         elif op == isa.GETP:
             self.regs[rd] = self.out_shadow
+        elif op in (isa.LDW, isa.STW):
+            # First cycle: the memory access.  Second: LDW writes its register.
+            addr = (b + imm) & 0xFF
+            if addr >= len(self.mem):
+                raise UnloadedMemory(
+                    f"cycle {self.cycle} pc {self.pc}: {isa.OP_NAMES[op]} at address {addr}, "
+                    f"past the {len(self.mem)} loaded words (reserve room with .space)")
+            if op == isa.LDW:
+                self.ld_busy = (rd, self.mem[addr] & 0xFFFF)
+            else:
+                self.mem[addr] = a & 0xFFFF
+                self.ld_busy = (-1, 0)
         else:
             self.fault |= 0x8
             self.halted = True
@@ -638,7 +657,12 @@ class Machine:
         if len(self.history) > self.history_depth:
             self.history.pop(0)
 
-        if self.delay_left > 0:
+        if self.ld_busy is not None:
+            rd, value = self.ld_busy
+            self.ld_busy = None
+            if rd >= 0:
+                self.regs[rd] = value
+        elif self.delay_left > 0:
             self.delay_left -= 1
         elif self.waiting:
             self.wait_count += 1

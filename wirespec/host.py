@@ -31,7 +31,7 @@ CTRL_MON_CLEAR = 0x04
 CTRL_MON_LOCK = 0x10
 
 REC_DEPTH = 256         # record entries on the chip (two 256x16 SRAM macros)
-IMEM_WORDS = 64
+IMEM_WORDS = 256
 SPI_CLOCKS = 4 + 48 * 8 + 6   # chip clocks per transaction in test/tb_top.v
 
 
@@ -57,10 +57,11 @@ def record_read_commands(depth=REC_DEPTH):
     return out
 
 
-def build_commands(words, budget, host_values, mailbox=0x1234):
+def build_commands(words, budget, host_values, mailbox=0x1234, depth=REC_DEPTH):
     """Load, run for about ``budget`` chip cycles, then read the record back.
 
-    Returns (commands, index of the RD_REC_STAT response).  While the program
+    ``depth`` limits how many record entries are read back (a simulation runs
+    faster with fewer).  Returns (commands, index of the RD_REC_STAT response).  While the program
     runs, the host either polls RD_STATUS or, if ``host_values`` is given,
     writes them to the mailbox in turn so HOST reads see changing data.
     """
@@ -74,7 +75,7 @@ def build_commands(words, budget, host_values, mailbox=0x1234):
         else:
             out.append(cmd(RD_STATUS))
     stat = len(out)
-    out.extend(record_read_commands())
+    out.extend(record_read_commands(depth))
     return out, stat
 
 
@@ -99,7 +100,10 @@ def read_record(resp, stat_idx):
     (32-bit record words, RD_REC_STAT fields)."""
     info = parse_rec_stat(resp[stat_idx])
     words = []
-    for i in range(min(info["count"], REC_DEPTH)):
+    n = min(info["count"], REC_DEPTH)
+    if stat_idx + 1 + 2 * n > len(resp):
+        raise ValueError("the record has %d entries but fewer were read" % n)
+    for i in range(n):
         lo = resp[stat_idx + 1 + 2 * i] & 0xFFFF
         hi = resp[stat_idx + 2 + 2 * i] & 0xFFFF
         words.append((hi << 16) | lo)

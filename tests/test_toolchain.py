@@ -91,3 +91,33 @@ def test_cli_reports_assembly_errors():
     bad = BUILD / "cli_bad.s"
     bad.write_text("li r9, 1\n")
     assert main(["asm", str(bad)]) == 2
+
+
+def test_data_words_labels_and_memory_instructions():
+    prog = isa.assemble("""
+        li r1, table        # a label as a number
+        ldw r2, r1, 1
+        stw r2, r0, buf
+        halt
+        table: .word 7 0x1234 0xABCDEF
+        buf:   .space 2
+    """)
+    assert prog.labels == {"table": 4, "buf": 7} and len(prog.words) == 9
+    assert [isa.disasm(w) for w in prog.words[:3]] == ["li r1, 4", "ldw r2, r1, 1", "stw r2, r0, 7"]
+    assert prog.words[4:] == [7, 0x1234, 0xABCDEF, 0, 0]
+    from wirespec.model import Machine
+    m = Machine(prog, [], [])
+    m.run(100)
+    assert m.halted and m.fault == 0 and m.regs[2] == 0x1234 and m.mem[7] == 0x1234
+    assert m.cycle == 1 + 2 + 2 + 1             # LDW and STW take two cycles
+    assert prog.words[7] == 0                    # the program image itself is untouched
+
+
+def test_memory_access_past_the_program_is_an_error():
+    from wirespec.model import Machine, UnloadedMemory
+    m = Machine(isa.assemble("ldw r1, r0, 9\nhalt"), [], [])
+    with pytest.raises(UnloadedMemory):
+        m.run(5)
+    for bad in ("ldw r1, r0, 256", ".word", ".word 0x1000000", "stw r1, r0, nowhere"):
+        with pytest.raises(isa.AsmError):
+            isa.assemble(bad)

@@ -23,10 +23,9 @@ module tb_soc;
     integer max_cycles = 20000;
     integer c;
 
-    ws_soc #(.IMEM_WORDS(128)) dut (
+    ws_soc dut (
         .clk(clk), .rst_n(rst_n), .ena(ena),
         .pins_wire(pins_wire), .host_data(16'h0000),
-        .imem_we(1'b0), .imem_addr(8'h00), .imem_wdata(24'h0),
         .out_shadow(out_shadow), .oe(oe), .od(od),
         .halted(halted), .fault(fault), .cycle_lo(cycle_lo), .pc(pc),
         .emit_we(emit_we), .emit_val(emit_val),
@@ -50,7 +49,7 @@ module tb_soc;
     initial begin
         if (!$value$plusargs("max=%d", max_cycles)) max_cycles = 20000;
         if (!$value$plusargs("ext=%h", external)) external = 8'h00;
-        $readmemh("program.hex", dut.core.imem);
+        $readmemh("program.hex", dut.imem);
         $readmemh("rules.hex", dut.monitor.rule_mem);
         @(negedge clk); rst_n = 1;
         for (c = 1; c <= max_cycles; c = c + 1) begin

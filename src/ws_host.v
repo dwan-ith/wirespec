@@ -3,7 +3,7 @@
 //
 // Command (24 bits): [23:20] opcode, [19:0] argument
 //   1 SET_IMEM   addr=arg[6:0], count=arg[19:7]   stream `count` 24-bit words
-//                into the instruction store (auto-increment)
+//                into the instruction store (auto-increment, 256 words)
 //   3 SET_RULE   ptr=arg[4:0],  count=arg[14:5]   stream `count` 24-bit words
 //                into the rule store (auto-increment)
 //   5 WR_DATA    arg[15:0]                        host mailbox read by HOST op
@@ -15,7 +15,7 @@
 //                [4] monitor lock (sticky until chip reset)
 //   7 FORCE      arg[7:0] pins, arg[8] enable
 //   8 RD_STATUS
-//   9 RD_IMEM    arg[6:0] address
+//   9 RD_IMEM    arg[7:0] address
 //   A RD_RULE    arg[4:0] word index
 //   D RD_TIME    {cycle[15:0], pc[7:0]}
 module ws_host (
@@ -29,7 +29,8 @@ module ws_host (
     output reg         imem_we,
     output reg  [7:0]  imem_addr,
     output reg  [23:0] imem_wdata,
-    output wire [7:0]  imem_raddr,
+    output reg         imem_rd,       // read imem_raddr at the next edge
+    output reg  [7:0]  imem_raddr,
     input  wire [23:0] imem_rdata,
     output reg         rule_we,
     output reg  [2:0]  rule_idx,
@@ -57,7 +58,8 @@ module ws_host (
     reg [23:0] shreg;
     reg [23:0] resp;
     reg [5:0]  bitcnt;
-    reg [6:0]  imem_cur;
+    reg [7:0]  imem_cur;
+    reg        imem_rd_q;
     reg [4:0]  rule_ptr;
     reg [13:0] remaining;
     reg [1:0]  mode;                 // 0 command, 1 imem stream, 2 rule stream
@@ -67,7 +69,6 @@ module ws_host (
     wire [19:0] arg = cmd_in[19:0];
     wire sclk_rise = sclk_s1 & ~sclk_s2;
 
-    assign imem_raddr = cmd_in[6:0];
     assign rule_raddr = cmd_in[4:0];
     reg [9:0] rec_raddr_q;
     reg       rec_pend, rec_half;
@@ -81,6 +82,7 @@ module ws_host (
             remaining <= 0; mode <= 0;
             rec_raddr_q <= 0; rec_pend <= 0; rec_half <= 0;
             imem_we <= 0; imem_addr <= 0; imem_wdata <= 0;
+            imem_rd <= 0; imem_rd_q <= 0; imem_raddr <= 0;
             rule_we <= 0; rule_idx <= 0; rule_wsel <= 0; rule_data <= 0;
             run <= 0; host_rst <= 0; mon_clr <= 0;
             force_pins <= 0; force_en <= 0; host_data <= 0; mon_lock <= 0;
@@ -89,6 +91,8 @@ module ws_host (
             cs_s1 <= cs_n;    cs_s2 <= cs_s1;
             mosi_s1 <= mosi;
             imem_we <= 0; rule_we <= 0; host_rst <= 0;
+            imem_rd <= 0; imem_rd_q <= imem_rd;
+            if (imem_rd_q) resp <= imem_rdata;
 
             if (rec_pend && rec_rd_valid) begin
                 resp <= rec_half ? {8'h00, rec_rd_data[31:16]} : {8'h00, rec_rd_data[15:0]};
@@ -104,9 +108,9 @@ module ws_host (
                     bitcnt <= 6'd24;
                     if (mode == 2'd1) begin
                         imem_we <= 1'b1;
-                        imem_addr <= {1'b0, imem_cur};
+                        imem_addr <= imem_cur;
                         imem_wdata <= cmd_in;
-                        imem_cur <= imem_cur + 7'd1;
+                        imem_cur <= imem_cur + 8'd1;
                         if (remaining <= 14'd1) mode <= 2'd0;
                         remaining <= remaining - 14'd1;
                         resp <= 24'h0;
@@ -122,7 +126,7 @@ module ws_host (
                     end else begin
                         case (op)
                             4'h1: begin
-                                imem_cur <= arg[6:0];
+                                imem_cur <= {1'b0, arg[6:0]};
                                 remaining <= arg[19:7];
                                 mode <= (arg[19:7] == 0) ? 2'd0 : 2'd1;
                             end
@@ -153,7 +157,11 @@ module ws_host (
                             end
                             4'h4: resp <= rec_stat;
                             4'h8: resp <= status_in;
-                            4'h9: resp <= imem_rdata;
+                            4'h9: begin
+                                resp <= 24'h0;
+                                imem_rd <= 1'b1;
+                                imem_raddr <= cmd_in[7:0];
+                            end
                             4'hA: resp <= rule_rdata;
                             4'hD: resp <= {cycle_in, pc_in};
                             default: resp <= 24'h0;

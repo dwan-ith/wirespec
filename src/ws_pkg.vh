@@ -35,3 +35,6 @@
 `define OP_CLR1  6'd33
 `define OP_TOG1  6'd34
 `define OP_GETP  6'd35
+`define OP_LDW   6'd36
+`define OP_STW   6'd37
+`define OP_LAST  6'd37

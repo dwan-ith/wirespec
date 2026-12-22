@@ -24,12 +24,21 @@ module tb_core;
     integer max_cycles = 20000;
     integer c;
 
-    ws_core #(.IMEM_WORDS(128)) dut (
+    reg  [23:0] imem [0:255];
+    reg  [23:0] mem_rdata;
+    wire [7:0]  mem_addr;
+    wire        mem_we;
+    wire [23:0] mem_wdata;
+    always @(posedge clk)
+        if (mem_we) imem[mem_addr] <= mem_wdata;
+        else mem_rdata <= imem[mem_addr];
+
+    ws_core dut (
         .clk(clk), .rst_n(rst_n), .ena(ena),
         .pins_sync(pins_sync), .pins_wire(pins_wire),
         .out_shadow(out_shadow), .oe(oe), .od(od),
         .halted(halted), .fault(fault), .cycle_lo(cycle_lo), .pc(pc),
-        .imem_we(1'b0), .imem_addr(8'h00), .imem_wdata(24'h0),
+        .mem_addr(mem_addr), .mem_we(mem_we), .mem_wdata(mem_wdata), .mem_rdata(mem_rdata),
         .host_data(16'h0000),
         .mon_en(mon_en), .mon_clr(mon_clr),
         .emit_we(emit_we), .emit_val(emit_val)
@@ -52,7 +61,7 @@ module tb_core;
     initial begin
         if (!$value$plusargs("max=%d", max_cycles)) max_cycles = 20000;
         if (!$value$plusargs("ext=%h", external)) external = 8'h00;
-        $readmemh("program.hex", dut.imem);
+        $readmemh("program.hex", imem);
         @(negedge clk); rst_n = 1;
         $display("CYC pc os oe od wire halt fault");
         for (c = 1; c <= max_cycles; c = c + 1) begin

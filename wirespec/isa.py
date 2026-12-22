@@ -1,7 +1,8 @@
 """WS-24 instruction set: encoding, decoding, and a tiny assembler.
 
 The ISA is deliberately small and deterministic.  Every instruction except
-``DLYI``, ``DLYR``, ``WAITP`` and ``HALT`` retires in exactly one cycle.  The
+``LDW`` and ``STW`` (two cycles), ``DLYI``, ``DLYR``, ``WAITP`` and ``HALT``
+retires in exactly one cycle.  The
 compiler and the certificate checker both use the timing rules defined here;
 the RTL implements the same contract.
 
@@ -28,7 +29,7 @@ from typing import Iterable, Sequence
 WORD_BITS = 24
 WORD_MASK = (1 << WORD_BITS) - 1
 REG_COUNT = 8
-IMEM_WORDS = 64
+IMEM_WORDS = 256
 TRACE_DEPTH = 32
 RULE_COUNT = 6
 RULE_WORDS = 4
@@ -70,6 +71,8 @@ SET1 = 32
 CLR1 = 33
 TOG1 = 34
 GETP = 35
+LDW = 36
+STW = 37
 
 OP_NAMES = {
     NOP: "nop",
@@ -108,6 +111,8 @@ OP_NAMES = {
     CLR1: "clr1",
     TOG1: "tog1",
     GETP: "getp",
+    LDW: "ldw",
+    STW: "stw",
 }
 NAME_OPS = {v: k for k, v in OP_NAMES.items()}
 
@@ -173,6 +178,8 @@ def disasm(word: int) -> str:
         return f"{name} r{rd}"
     if op == DLYI:
         return f"dlyi {imm}"
+    if op in (LDW, STW):
+        return f"{name} r{rd}, r{rs}, {imm & 0xFF}"
     if op == WAITP:
         return f"waitp r{rd}, r{rs}, {imm}"
     if op in (NOP, RET, HALT):
@@ -234,6 +241,7 @@ class Assembler:
         self.program = Program()
         self.labels: dict[str, int] = {}
         self.fixups: list[tuple[int, str, int]] = []
+        self.imm_fixups: list[tuple[int, str]] = []
 
     def label(self, name: str) -> "Assembler":
         if name in self.labels:
@@ -260,6 +268,10 @@ class Assembler:
                 raise ValueError(f"undefined label {label}")
             addr = self.labels[label]
             self.program.words[index] = encode(op, imm=addr)
+        for index, label in self.imm_fixups:
+            if label not in self.labels:
+                raise ValueError(f"undefined label {label}")
+            self.program.words[index] |= self.labels[label]
         self.program.labels = dict(self.labels)
         return self.program
 
@@ -278,6 +290,13 @@ def assemble(lines: Sequence[str] | str, source: str = "<asm>") -> Program:
         li r0, 0x1234
         addi r3, -1            # ADDI takes -2048..4095 (sign-extended)
         jmp loop
+        li r1, table           # a label's address as a number
+        ldw r2, r1, 3          # r2 = low 16 bits of memory[(r1 + 3) & 255]
+        stw r2, r0, table      # memory[(r0 + table) & 255] = r2
+        table: .word 0x1234    # data, 16 or 24 bits
+        .space 4               # four zero words
+
+    ``ldw`` and ``stw`` take an optional offset (default 0).
 
     Errors raise AsmError naming the line.
     """
@@ -295,6 +314,13 @@ def assemble(lines: Sequence[str] | str, source: str = "<asm>") -> Program:
             return int(text, 0)
         except ValueError:
             raise ValueError(f"expected a number, got {text!r}") from None
+
+    def num_or_label(text: str) -> int:
+        """A number, or 0 with a fixup that adds the label's address."""
+        if text.isidentifier():
+            asm.imm_fixups.append((len(asm.program.words), text))
+            return 0
+        return num(text)
 
     def need(args: list[str], n: int, mnemonic: str) -> None:
         if len(args) != n:
@@ -314,6 +340,20 @@ def assemble(lines: Sequence[str] | str, source: str = "<asm>") -> Program:
             parts = line.replace(",", " ").split()
             mnemonic = parts[0].lower()
             args = parts[1:]
+            if mnemonic == ".word":
+                if not args:
+                    raise ValueError(".word needs at least one value")
+                for text in args:
+                    n = num(text)
+                    if not 0 <= n <= WORD_MASK:
+                        raise ValueError(f".word value {n} does not fit in 24 bits")
+                    asm.word(n)
+                continue
+            if mnemonic == ".space":
+                need(args, 1, mnemonic)
+                for _ in range(num(args[0])):
+                    asm.word(0)
+                continue
             if mnemonic not in NAME_OPS:
                 raise ValueError(f"unknown mnemonic {mnemonic!r}")
             op = NAME_OPS[mnemonic]
@@ -322,7 +362,15 @@ def assemble(lines: Sequence[str] | str, source: str = "<asm>") -> Program:
                 asm.branch(op, args[0])
             elif op == LI:
                 need(args, 2, mnemonic)
-                asm.emit(op, rd=reg(args[0]), imm=num(args[1]))
+                asm.emit(op, rd=reg(args[0]), imm=num_or_label(args[1]))
+            elif op in (LDW, STW):
+                if len(args) == 2:
+                    args.append("0")
+                need(args, 3, mnemonic)
+                rd, rs, n = reg(args[0]), reg(args[1]), num_or_label(args[2])
+                if not 0 <= n <= 0xFF:
+                    raise ValueError(f"{mnemonic} offset {n} out of range 0..255")
+                asm.emit(op, rd=rd, rs=rs, imm=n)
             elif op in (MOV, ADD, SUB, AND, OR, XOR, CMP):
                 need(args, 2, mnemonic)
                 asm.emit(op, rd=reg(args[0]), rs=reg(args[1]))

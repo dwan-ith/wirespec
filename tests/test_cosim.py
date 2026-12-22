@@ -182,3 +182,30 @@ def test_usb_low_speed_endpoint_on_rtl():
         assert got["pid"] == "DATA0" and got["data"] == demo.REPORT
         assert 2 <= turnaround <= 6.5
         assert not r["info"]["full"]
+
+
+FAULT_CASES = {"call_overflow": 0x02, "ret_underflow": 0x02, "illegal_op": 0x08}
+
+
+@pytest.mark.parametrize("name", ["memory", "calls", *FAULT_CASES])
+def test_memory_calls_and_faults_replay_exactly(name):
+    """LDW/STW, the full call depth, and every core fault, state for state."""
+    import cosim_replay as cr
+    out = cr.run_case(name, 3)
+    assert out.ok, (out.divergence, out.mismatches[:2])
+    assert out.stopped
+    assert out.rtl_states[-1][8] == FAULT_CASES.get(name, 0)
+
+
+def test_host_reads_memory_while_the_core_runs():
+    """The host and the core share the memory port.  A host read pauses the
+    core; it must not corrupt what the core fetches or loads."""
+    import cosim_replay as cr
+    out = cr.run_case("memory", 5, peek=True)
+    assert out.ok and out.stopped, (out.divergence, out.mismatches[:2])
+    words = isa.assemble(cr.PROGRAMS["memory"]).words
+    first = 2 + len(words) + 2
+    peeks = out.resp[first:]
+    fixed = [i for i in range(24)]          # code before the patched word
+    assert len(peeks) >= len(words)
+    assert [peeks[i] for i in fixed] == [words[i] for i in fixed]
