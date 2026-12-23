@@ -151,7 +151,7 @@ record; a tight loop of `IN` costs one packet each time.
    packed the logic into the left 60% of the die, above the memories, and wires were pushed
    across the macros. Lowering the placement density
    from 60 to 45 left 5 errors, all from one wire. The next build, with the same settings and the final RTL
-   fixes, had none. So the margin is thin: horizontal routing is the scarce resource on this process, and
+   fixes, had none. Density 35 was worse, with 233 errors: spreading the cells made the wires longer. So the margin is thin: horizontal routing is the scarce resource on this process, and
    a small change to the RTL can bring an error back.
 
 The 512-word layout, after routing, for a 20 ns clock (50 MHz):
