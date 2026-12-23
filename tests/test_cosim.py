@@ -270,6 +270,21 @@ def _example_benches():
         UartSender(2, 438.4, b"\x05\xf0", start=9_000, gap=10)]), 40_000
 
 
+def test_can_node_on_rtl():
+    """The CAN node answering, and losing arbitration: the RTL drives TXD as
+    the model did on every cycle."""
+    import demo_can
+    from wirespec import replay
+    bench, (a, b) = demo_can.scenario()
+    assert not bench.m.fault
+    rtl = bench.rtl("can")
+    end = bench.m.cycle - 3
+    want = [p for p in bench.pads if 3 < p[0] < end]
+    assert len(want) > 100 and [p for p in rtl["pads"] if 3 < p[0] < end] == want
+    assert not rtl["info"]["full"]
+    assert len(replay.replay(bench.program, replay.decode(rtl["packets"])).states) >= bench.m.cycle * 0.8
+
+
 def test_examples_on_rtl():
     """examples/asm: the RTL's pins equal the model's on every cycle, and the
     streamed record rebuilds the run."""
