@@ -8,12 +8,14 @@ its use of the shared command stream; it is not a hardware test.
 
 from __future__ import annotations
 
+import random
 import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools" / "rp2350"))
 
+import pytest  # noqa: E402
 import wirespec_loader as wl  # noqa: E402
 from wirespec import host, isa, replay  # noqa: E402
 from wirespec.model import Machine, Pin  # noqa: E402
@@ -107,3 +109,90 @@ def test_loader_records_input_reads():
     tl = Timeline.from_record(prog, words)
     values = [(i.kind, i.value) for i in tl.inputs()]
     assert ("in", 0xA5) in values and ("host", 0x0BEE) in values
+
+
+# ---- the live stream's receiver
+
+def pio_program():
+    """The receiver's instructions, noted down as MicroPython would assemble them."""
+    prog = []
+    wl.wait = lambda level, src, n: prog.append(("wait", level, n))
+    wl.in_ = lambda src, n: prog.append(("in", n, None))
+    wl.pin = wl.pins = "pin"
+    try:
+        wl._pio_receive()
+    finally:
+        del wl.wait, wl.in_, wl.pin, wl.pins
+    return prog
+
+
+def chip_pins(packets, gaps):
+    """uo_out per chip clock, as formal/recorder.v proves it: the nibble comes
+    a clock before the strobe rises and stays for one after."""
+    out = [0x00] * 9
+    data = 0
+    for p, gap in zip(packets, gaps):
+        out += [data << 4]
+        for age in range(1, 18):
+            if age <= 16:
+                data = p >> (28 - 4 * ((age - 1) // 2)) & 15
+            out.append(data << 4 | (0 < age < 17 and age % 2 == 0) << 2 | 0x0A)
+        out += [data << 4 | 0x0A] * gap
+    return out + [data << 4] * 9
+
+
+def run_pio(prog, uo, per_clock, phase):
+    """One state machine at ``per_clock`` cycles per chip clock.  Pins pass a
+    two-flop synchroniser; IN_BASE is GPIO 37, seen from GPIO base 16."""
+    gpio = [(v << (wl.Stream.UO_OUT0 - 16)) for v in uo]
+    in_base = wl.Stream.UO_OUT0 + 4 - 16
+    pc, isr, bits, fifo, sync = 0, 0, 0, [], [0, 0]
+    for t in range(int((len(gpio) - 1) * per_clock)):
+        seen = sync.pop(0)
+        sync.append(gpio[int((t + phase) / per_clock)])
+        op, x, n = prog[pc]
+        if op == "wait":
+            if seen >> ((in_base + n) % 32) & 1 != x:
+                continue
+        else:
+            isr, bits = isr << x | seen >> in_base & (1 << x) - 1, bits + x
+            if bits == 32:
+                fifo.append(isr)
+                isr = bits = 0
+        pc = (pc + 1) % len(prog)
+    assert bits == 0
+    return fifo
+
+
+@pytest.mark.parametrize("per_clock", [2, 2.5, 3, 4])
+def test_stream_receiver_keeps_up(per_clock):
+    """At 100 to 200 MHz, at any phase between the two clocks."""
+    rng = random.Random(3)
+    packets = [rng.getrandbits(32) for _ in range(60)] + [0, 0xFFFFFFFF, 0x0F0F0F0F]
+    uo = chip_pins(packets, [rng.choice([0, 0, 1, 30]) for _ in packets])
+    for phase in (0, 0.25, 0.5, 0.75, 1, 1.5):
+        assert run_pio(pio_program(), uo, per_clock, phase) == packets
+
+
+def test_stream_starts_before_the_program():
+    """The strobe pin is a heartbeat until the host switches it over."""
+    sent = []
+
+    class Port(FakeChip):
+        def _command(self, word):
+            sent.append(word)
+            return super()._command(word)
+
+    class Capture:
+        def start(self):
+            sent.append("start")
+
+        def stop(self):
+            sent.append("stop")
+            return [1, 2, 3]
+
+    words, info = wl.Link(Port()).run(isa.assemble(["halt"]).words, capture=Capture())
+    i = sent.index("start")
+    assert sent[i - 1] == host.cmd(host.CTRL, host.CTRL_STREAM)
+    assert sent[i + 1] == host.cmd(host.CTRL, host.CTRL_STREAM | host.CTRL_RUN)
+    assert words == [1, 2, 3] and info["count"] == 3 and sent[-1] == "stop"

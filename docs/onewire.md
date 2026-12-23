@@ -108,7 +108,7 @@ silicon, with no clue why.
 
 ## Cost
 
-58 record packets of the 64: 48 read-slot samples, the presence check, 8
+58 record packets: 48 read-slot samples, the presence check, 8
 `TIME` packets for the long gaps of the reset and the command, and `STOP`.
 Writes cost nothing: the master's outputs are deterministic, so they are
 rebuilt, not recorded. A VCD of every rebuilt cycle, with the device's drive

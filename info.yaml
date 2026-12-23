@@ -38,12 +38,12 @@ pinout:
   # Outputs
   uo[0]: "HOST_MISO"
   uo[1]: "RUN"
-  uo[2]: "HEARTBEAT"
+  uo[2]: "HEARTBEAT / STREAM_STROBE"
   uo[3]: "FAULT"
-  uo[4]: "FAULT0"
-  uo[5]: "FAULT1"
-  uo[6]: "FAULT2"
-  uo[7]: "FAULT3"
+  uo[4]: "FAULT0 / STREAM_D0"
+  uo[5]: "FAULT1 / STREAM_D1"
+  uo[6]: "FAULT2 / STREAM_D2"
+  uo[7]: "FAULT3 / STREAM_D3"
 
   # Bidirectional pins (protocol pins, push-pull or open-drain)
   uio[0]: "P0"

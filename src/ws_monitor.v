@@ -1,4 +1,4 @@
-// Temporal Contract Monitor (TCM).  Eight independent rules, each 96 bits,
+// Temporal Contract Monitor (TCM).  Six independent rules, each 96 bits,
 // stored four 24-bit words per rule.  Bit layout is shared with
 // wirespec/monitor.py.  The reference semantics live in wirespec/model.py
 // _monitor_step.

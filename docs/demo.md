@@ -102,5 +102,5 @@ needs neither. The run executes at full speed and is examined afterwards,
 forwards or backwards, at any cycle.
 
 The record has a cost. Here it is 61 packets of 32 bits for a 6-byte
-receive, out of a 64-packet buffer. See [replay.md](replay.md) for the
+receive, out of a 256-packet buffer. See [replay.md](replay.md) for the
 format, the verification behind "every cycle", and the known limits.

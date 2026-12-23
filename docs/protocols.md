@@ -1,7 +1,7 @@
 # Protocols
 
-Every protocol here is firmware: the chip has no block for any of them. The first
-four in the table without a mark ran unchanged on hardware that was already frozen
+Every protocol here is firmware: the chip has no block for any of them. The
+ones in the table without a mark ran unchanged on hardware that was already frozen
 (git tag `hw-freeze`), before they were written. That is the competition's main criterion,
 "support new protocols after fabrication", applied to ourselves. Those marked † use the
 bit [shifters](isa.md#shifters) or the 512-word memory, which came later.
@@ -18,16 +18,16 @@ Each protocol has the same three parts:
 The 1-Wire, I²C and SPI target demos also have a bug that only shows under some
 conditions, and the debugger finds it by stepping back from the symptom.
 
-| Protocol | Chip role | Pins | Words | Record | Bug the record finds |
+| Protocol | Chip role | Pins | Words | Packets | Bug the record finds |
 |---|---|---|---|---|---|
-| 1-Wire ([onewire.md](onewire.md)) | controller | 0 (open-drain) | 45 | 58 / 64 | samples a read slot at 25 µs, the spec allows 15 |
-| I²C (below) | target at 0x50 | 0 SCL, 1 SDA (open-drain) | 51 | 50 / 64 | ends a clock stretch before setting SDA: a STOP inside the byte |
-| SPI mode 0 (below) | target | 0 SCLK, 1 MOSI, 2 CS_N in; 3 MISO out | 40 / 42 | 43 / 64 | sets the first reply bit after the controller sampled it at 1.8 MHz |
+| 1-Wire ([onewire.md](onewire.md)) | controller | 0 (open-drain) | 45 | 58 | samples a read slot at 25 µs, the spec allows 15 |
+| I²C (below) | target at 0x50 | 0 SCL, 1 SDA (open-drain) | 51 | 50 | ends a clock stretch before setting SDA: a STOP inside the byte |
+| SPI mode 0 (below) | target | 0 SCLK, 1 MOSI, 2 CS_N in; 3 MISO out | 40 / 42 | 43 | sets the first reply bit after the controller sampled it at 1.8 MHz |
 | Low-speed USB mouse † (below) | complete device | 0 D−, 1 D+ | 252 + data | 256, then full | no planted bug; enumerates, and survives lost and corrupted packets |
 | 10BASE-T Ethernet † (below) | station: ARP and ping | 0 in; 2, 3 out | 244 + data | 325, streamed | no planted bug |
 | CAN 2.0A at 250 kbit/s † (below) | node: receives, acknowledges, arbitrates | 0 RXD, 1 TXD | 255 + data | streamed | no planted bug |
 | UART, SPI modes 0-3, I²C at 100 and 400 kHz, all three at once † | both ends of UART; controller of the others | see each file | 16 to 113 | streamed | [`examples/asm`](../examples/asm), `tests/test_examples.py` |
-| Low-speed USB, minimal (below) | device endpoint | 0 D−, 1 D+ | 63 | 55 / 64 | no planted bug; the record shows where in each bit it sampled |
+| Low-speed USB, minimal (below) | device endpoint | 0 D−, 1 D+ | 63 | 55 | no planted bug; the record shows where in each bit it sampled |
 
 ## I²C target with clock stretching
 

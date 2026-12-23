@@ -3,15 +3,18 @@
 WireSpec is a reprogrammable protocol emulator. A small deterministic 24-bit
 processor (WS-24) drives eight bidirectional protocol pins from firmware loaded
 over SPI, so the protocol it speaks is set by software, not by fixed logic.
-Every instruction takes one clock cycle except explicit delays and pin waits,
-so the firmware controls pin timing to the cycle. Pins can be push-pull or
+Every instruction takes a fixed number of clocks (one, or two for memory
+access) except explicit delays and waits, so the firmware controls pin timing
+to the cycle. Two shifters send a word on a pin and sample a pin at a set rate
+while the program does something else. Program and data share a 512-word SRAM. Pins can be push-pull or
 open-drain. External pin inputs pass through a two-flop synchroniser.
 
 Two blocks watch the processor:
 
 - **Replay recorder.** It records every value the processor reads from outside
-  the chip: pin samples, host mailbox reads, and how each pin wait ended, with
-  the cycle and program counter of each. From this record and the program, the
+  the chip: pin samples, words from the receive shifter, host mailbox reads,
+  and how each pin wait ended, with the cycle of each. It keeps 256 of them in
+  SRAM or streams them off the chip while the program runs. From this record and the program, the
   host rebuilds every cycle the chip executed, including registers, flags and
   pins. The rebuilt run must also match the reference model, which checks the
   silicon against it.
@@ -42,9 +45,11 @@ board's MicroPython. The instruction set, the toolchain and the full host
 command table are in `docs/isa.md` in the repository.
 
 `uo[1]` shows run, `uo[2]` a heartbeat, `uo[3]` any fault, and `uo[7:4]` the
-fault bits.
+fault bits. With `CTRL` bit 5 set, `uo[7:4]` and `uo[2]` carry the record
+instead, four bits at a time and a strobe.
 
 ## External hardware
 
 Pull-up resistors on any pins used as open-drain (for example I2C SDA/SCL), and
-whatever target device the firmware talks to (UART, SPI or I2C peripheral).
+whatever the firmware talks to. USB, CAN and Ethernet also need their line
+drivers or transceivers.

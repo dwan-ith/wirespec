@@ -2,196 +2,190 @@
 
 ## In one paragraph
 
-WireSpec is a protocol emulator whose protocols are firmware. A small
-deterministic processor (WS-24) drives eight pins, and new protocols are new
-programs loaded over SPI. What makes it different is that **the chip records
-every value it reads from outside, and nothing else**. Because the core is
-fully deterministic, that record plus the program is enough for the host to
-rebuild every cycle the chip ran: PC, registers, flags and pin outputs. That
-means a protocol bug on real silicon can be debugged by stepping backwards
-from the symptom to its cause, with no logic analyser and no on-chip trace
-memory sized for every cycle. 200 bytes of record rebuild a 4.6 ms 1-Wire
-session cycle by cycle.
+WireSpec is a protocol emulator whose protocols are firmware. A small deterministic
+processor (WS-24) drives eight pins, and a new protocol is a new program loaded over SPI. It has run
+UART, SPI in all four modes, I²C at 100 and 400 kHz, 1-Wire, CAN, a low-speed USB mouse
+and 10 Mbit/s Ethernet that answers `ping`, with no hardware block for any of them. What
+makes it different is that **the chip records every value it reads from outside, and
+nothing else**. The core is deterministic, so that record and the program are enough to
+rebuild every cycle the chip ran: PC, registers, flags and pins. A protocol
+bug on real silicon can then be debugged by stepping backwards from the symptom to its cause, with no
+logic analyser. That the record is complete is not only tested but **proved on the RTL**.
+
+## The architecture
+
+| Block | What it does |
+|---|---|
+| **WS-24 core** | 24-bit instructions, eight 16-bit registers, 50 MHz. Every instruction takes a fixed time, most of them one clock. No interrupts, no caches, nothing that varies |
+| **Memory** | 512 × 24-bit SRAM. Code in the first 256 words, data anywhere |
+| **Bit shifters** | one sends a word on a pin (or a differential pair), one samples a pin, each at a set rate while the program does something else. They know nothing about any protocol |
+| **Recorder** | one 32-bit packet for each value read from outside: 256 in SRAM, or streamed off the chip live for as long as it runs (up to one input per 19 clocks on average) |
+| **Contract monitor** | up to six timing rules checked against the pins on every cycle. The host can lock it, so firmware cannot switch it off |
+
+Two choices shape everything else. **No protocol hardware**: Manchester code, NRZI, bit stuffing, every CRC,
+arbitration and clock recovery are all instructions. That costs speed, and in return
+nothing about a protocol was fixed at fabrication. **Determinism as a feature**: anything
+that would make timing vary was left out, because it would have to be recorded.
+
+[isa.md](isa.md) is the full reference.
 
 ## Why replay works
 
-The WS-24 has no interrupts, no caches and fixed instruction timing (see
-[isa.md](isa.md)). Two runs of the same program can differ only through what
-it reads from outside: `IN` (pin levels), `HOST` (the host mailbox) and the
-outcome of `WAITP` (which cycle a pin condition came true, or that it timed
-out). The recorder ([`src/ws_rec.v`](../src/ws_rec.v)) stores exactly those,
-as 32-bit packets with the cycle delta, PC and value, plus `TIME` packets in
-long gaps and a `STOP`. The host reads them back over SPI. The replayer
-([`wirespec/replay.py`](../wirespec/replay.py)) runs the reference model and,
-whenever the program reads from outside, feeds it the recorded value instead.
-It also checks that the read happens on the same cycle and PC the chip
-recorded. Any disagreement is reported as a divergence rather than silently
-absorbed. The time-travel API ([`wirespec/timetravel.py`](../wirespec/timetravel.py))
-sits on top: `at(step)`, `reverse_find`, `last_write` (a reverse watchpoint),
-and VCD export of every rebuilt cycle. Format and limits:
-[replay.md](replay.md).
+Two runs of the same program can differ only through what the core reads: `IN` (pin levels), `RX` (sampled
+words), `HOST` (the mailbox) and `WAITP` (the cycle on which a pin condition came true, or that it timed
+out). The recorder ([`src/ws_rec.v`](../src/ws_rec.v)) stores exactly those, each with the
+number of cycles since the last. The replayer
+([`wirespec/replay.py`](../wirespec/replay.py)) runs the reference model and feeds it
+the recorded values. It also checks that each read happens on the cycle and at the PC the
+chip recorded, so a disagreement is reported and not absorbed. On top sits a debugger
+([`wirespec/timetravel.py`](../wirespec/timetravel.py)): go to any step, search backwards,
+find the last write to a register or pin, export every rebuilt cycle as VCD. Format and
+limits: [replay.md](replay.md).
 
-## Evidence that it works
+This is the idea of the `rr` debugger, applied to a chip.
 
-**Exact against the RTL.** In co-simulation the testbench dumps the RTL's
-full architectural state every cycle. The record read back over the host SPI
-port has to rebuild that state on every cycle. This is checked under random
-pin stimulus and mailbox writes the replay never sees, across all `WAITP`
-outcomes, runs longer than the 13-bit delta (8,191 cycles), long `DLYR`
-delays, and a full buffer ([`tools/cosim_replay.py`](../tools/cosim_replay.py)).
+## Protocols
 
-**Exact on the gates.** The cocotb test that Tiny Tapeout runs on the
-hardened netlist (`test/test.py`, `test_replay_record`) loads an
-input-dependent program, drives independent stimulus, reads the record back
-over SPI, rebuilds the run, and requires the rebuilt output pin to match the
-netlist's actual output, change for change. It passes on the
-RTL and on the hardened netlist: 26 packets rebuild 1,206 cycles, and all 26
-output changes match
-([CI run](https://github.com/dwan-ith/wirespec/actions/runs/50450004698)).
+| Protocol | Role | Words | What is hard about it |
+|---|---|---:|---|
+| 10BASE-T Ethernet | answers ARP and `ping` | 244 | 4 samples to a bit at 40 MHz; recovers clock and data, CRC-32 both ways |
+| CAN 2.0A, 250 kbit/s | full node | 255 | stuffing, CRC-15 and arbitration inside each bit; acknowledges one bit after the CRC |
+| Low-speed USB mouse | whole device, enumeration included | 252 | must answer within 6.5 bit times; CRC5 and CRC16 as bits go by |
+| UART, 9,600 to 921,600 baud | both directions at once | 16 | |
+| SPI modes 0 to 3 | controller | 55 | |
+| I²C at 100 and 400 kHz | controller, with clock stretching | 87 | |
+| All three together | UART in, UART out, I²C | 113 | one core, no interrupts |
+| I²C | target, stretches the clock | 51 | |
+| SPI mode 0 | target | 40 | answers within half a clock of the controller |
+| 1-Wire | controller | 45 | |
 
-**Corruption is caught.** Each of 564 single-fault corruptions of a record
-(bit flips, dropped packets) is detected rather than producing a different
-but plausible history.
+The I²C and SPI targets, 1-Wire and a one-endpoint USB device were written after an
+earlier version of the hardware was frozen (tag `hw-freeze`), and ran on it unchanged.
 
-**It found real bugs.** Replay compares the full state, where the older
-co-simulation compared only PC, pins and faults. It found three places where
-the RTL and the reference model disagreed, all of which the older
-co-simulation had passed:
+Four demos carry a bug that shows only under some conditions, and find it from the record:
 
-1. **`ADDI` carry (model bug).** The RTL sets C to the carry out of bit 15,
-   so `ADDI r, -1` sets C unless r was 0. The model did a signed add and
-   cleared C.
-2. **`WAITP` retire cycle (model bug).** When a wait ended by match, the RTL
-   advanced the PC on the matching cycle; the model ran `WAITP` again one
-   cycle later. No earlier test had a `WAITP` that actually waited.
-3. **`DLYR` truncated to 12 bits (RTL bug, in the chip).** The model, the
-   frame compiler and its Z3 timing proofs all assume a 16-bit delay. The
-   1-Wire demo's 480 µs bus reset (24,000 cycles) was the first long delay
-   any test used, and the chip ran it as 3,518 cycles. The first replay
-   diverged: the record had the presence read at cycle 7,024, and the
-   program expected it at 27,504.
+* **UART receiver** ([demo.md](demo.md)): samples a bit early. Fine with an exact sender, garbage
+  with one 3% slow. A reverse search from the bad byte lands on the `IN` that sampled 9 cycles too soon.
+* **1-Wire** ([onewire.md](onewire.md)): samples at 25 µs where the spec allows 15. The record shows
+  it even on the run that passes.
+* **I²C target** ([protocols.md](protocols.md)): releases SCL before setting SDA, which makes a STOP
+  inside a byte, but only when bit 7 is 1. Stepping back from the bus error lands on the instruction.
+* **SPI target** ([protocols.md](protocols.md)): the first reply bit is late at 1.79 MHz. The record
+  gives each bit's setup margin.
 
-Fault injection also found a hole in the packet format: a flipped reserved
-bit in a `WAIT` packet went unnoticed. Replay now rejects it.
+The other side of every bus is a model that the replay never sees. The model of a USB host enumerates in the order
+Linux does; the CAN nodes have their own clocks and compete for the bus; the Ethernet PC
+adds jitter and drift.
 
-## Protocols, including ones written after the hardware freeze
+## How it was verified
 
-The RTL is frozen at the git tag `hw-freeze` (commit `8a97a45`). The I²C and
-SPI targets and the USB endpoint below were written after that, as firmware
-only, on the frozen RTL. Most demos have a bug that only shows under some
-conditions, and the record finds it. The other side of each bus is a testbench model the replay
-never sees.
+**Proved on the RTL** ([replay.md](replay.md#proof-that-the-record-is-complete)):
 
-| Protocol | Role | Bug, and how the record finds it | Walkthrough |
-|---|---|---|---|
-| UART RX | receiver | Samples a whole bit early. It passes against an exact sender and fails against one 3% slow. A reverse search from the first bad byte lands on the `IN` that sampled 9 cycles before the sender's bit began | [demo.md](demo.md) |
-| 1-Wire | controller | Samples read slots at 25 µs (the spec allows 15). It works with a device holding a 0 for 45 µs and reads `ff ff ...` against 18 µs. The record shows the 25.02 µs sample point even on the passing run | [onewire.md](onewire.md) |
-| I²C | target, clock stretching | Ends the stretch before setting SDA, which puts a STOP in the middle of a byte, but only when bit 7 is 1. Stepping back from the bus error lands on the `set1` that released SCL, five steps before SDA moved | [protocols.md](protocols.md) |
-| SPI mode 0 | target | Sets the first reply bit 17 steps after the falling edge. That fits at 1 MHz and fails at 1.79 MHz. The record gives every bit's setup margin, and marks the values it can only bound | [protocols.md](protocols.md) |
-| Low-speed USB | device endpoint | No planted bug. 63 words of firmware recover the packet timing, undo NRZI, match an IN token and answer with a CRC16-valid DATA0 packet 3.2 bit times later. The record shows every sample landed between 0.38 and 0.58 of a bit. One endpoint, no enumeration | [protocols.md](protocols.md) |
-| UART TX, SPI controller, I²C START/STOP | transmitter | Generated by the `.ws` compiler and checked by independent decoders on the gate-level netlist | `examples/` |
+1. *The record is complete.* Two copies of the core run the same program with unrelated pins and mailboxes. If they
+   report the same events, then all 532 bits of state, every output and
+   every memory access agree on every cycle, for any program and any length of run. So no
+   outside value can affect the core without being recorded.
+2. *The recorder is correct.* Every packet that leaves the chip is the one that was written, in order,
+   once, with no gaps, and the stream's strobe lets a receiver rebuild it.
 
-## Benchmarks
+Twelve deliberately broken versions of the RTL each make a proof fail.
 
-The record costs 32 bits per external read. A logic-analyser capture of the
-eight pins costs 8 bits per cycle, and a per-cycle trace of the full state
-(PC, 8 × 16-bit registers, flags, pin registers) costs about 160 bits per
-cycle.
+**Compared on every cycle.** The testbench dumps the RTL's full state on each cycle, and
+the record read out through the chip's own pins has to rebuild it. This is done for
+hand-written cases (all `WAITP` outcomes, long delays, full buffer, faults) and for
+**random programs** over the whole instruction set with random pins, a third
+of them hostile code that ends in faults. The Ethernet, USB, CAN and example programs also run on the RTL, and
+the pins must equal the model's on every cycle.
 
-| Run | Firmware words | Record packets (bytes) | Cycles rebuilt | Cycles per packet | Full-state trace instead |
-|---|---:|---:|---:|---:|---:|
-| 1-Wire Read ROM (fixed) | 45 / 64 | 50 (200 B) | 229,994 | 4,600 | 4.6 MB |
-| I²C one-byte read | 51 / 64 | 50 (200 B) | 10,935 | 219 | 219 kB |
-| UART RX, 6 bytes | 19 / 64 | 61 (244 B) | 7,158 | 117 | 143 kB |
-| Low-speed USB, 3 packets in, 1 out | 63 / 64 | 55 (220 B) | 6,704 | 121 | 134 kB |
-| SPI READ ID at 1 MHz | 42 / 64 | 43 (172 B) | 1,354 | 31 | 27 kB |
+**On the gates.** The Tiny Tapeout gate-level test runs protocols on the hardened netlist, then
+reads the record from it, both over SPI and as a live stream, and the pins rebuilt from the record
+must match the netlist's, change for change.
 
-Cycles rebuilt are at 50 MHz, so 229,994 cycles is 4.6 ms. The ratio
-depends on how much of the run is waiting: a protocol that idles in `dlyi`
-or `waitp` is almost free to record, while a tight `IN` loop costs one packet
-per read. The SPI target is the worst case here.
+**Corruption is caught.** Each of 564 single faults in a record is detected.
 
-Chip: the hardened design meets timing at all three sign-off corners, with
-57.7 MHz at the slow corner (1.08 V, 125 °C) against the 50 MHz target.
+### What this found
+
+| Bug | Where | Found by |
+|---|---|---|
+| `DLYR` cut to 12 bits: a 24,000-cycle delay ran as 3,518 | RTL | replay diverged on the first run of the 1-Wire demo |
+| `SHL` set the zero flag from bits already shifted out | RTL | random programs |
+| Reset left the call stack and wait registers as they were (harmless) | RTL | the completeness proof |
+| `ADDI` carry | model | replay compares flags; the older co-simulation compared pins |
+| `WAITP` retired a cycle late | model | replay |
+| A released pin read back too early | model | random programs, run freely: replay cannot see this kind |
+| A flipped reserved bit went unnoticed | packet format | fault injection |
+
+The `SHL` bug is in the frozen `hw-freeze` hardware. It had passed every test written by hand.
+
+## What a record costs
+
+| Run | Packets (bytes) | Cycles rebuilt | Cycles per packet | A trace of the full state |
+|---|---:|---:|---:|---:|
+| 1-Wire Read ROM | 58 (232 B) | 229,994 | 3,965 | 4.6 MB |
+| Ethernet, ARP and ping | 325 (1,300 B) | 155,067 | 477 | 3.1 MB |
+| I²C one-byte read | 50 (200 B) | 10,929 | 219 | 219 kB |
+| CAN, four frames | 493 (1,972 B) | 70,605 | 143 | 1.4 MB |
+| UART receiver, 6 bytes | 61 (244 B) | 7,118 | 117 | 142 kB |
+| SPI READ ID at 1 MHz | 43 (172 B) | 1,354 | 31 | 27 kB |
+
+A full-state trace is about 160 bits per cycle. Waiting costs almost nothing to
+record; a tight loop of `IN` costs one packet each time.
 
 ## The build, honestly
 
-The chip is 8×4 Tiny Tapeout tiles on IHP SG13CMOS5L. Getting it green took
-several attempts, and each one changed the design:
+8×4 tiles on IHP SG13CMOS5L, through the Tiny Tapeout flow. Each step below changed the design:
 
-1. **Setup missed (−0.15 ns, slow corner)** on unsynchronised pin-input
-   paths. Fixed with a two-flop input synchroniser. That is why `IN` and
-   `WAITP` see external pins two cycles late, which the model and the replay
-   both account for.
-2. **A 128-packet record did not place.** Almost every memory flop needed a
-   hold-delay buffer, and utilisation reached 78%.
-3. **96 packets routed cleanly but slowly.** Detailed routing took 3 h 46 m
-   and the job hit GitHub's 6-hour limit.
-4. **64 packets: green**, with only +0.45 ns of slack (51.2 MHz).
-5. **The `DLYR` fix broke timing.** Widening the delay counter from 12 to 16
-   bits (4 flops) produced −1.39 ns at the slow corner. Turning on post-route
-   repair fixed a small fast-corner hold violation but did nothing for setup.
-   The real cause was a single-cycle path: PC → instruction memory → decode
-   → `WAITP` pin compare → the write enables of all 2,048 record flops.
-6. **The fix was architectural, not a tool setting.** The recorder now
-   registers its inputs and runs one cycle behind the core, producing the
-   same packet stream. Result: 57.7 MHz at the slow corner, hold clean, DRC
-   and LVS clean, precheck and gate-level test green. The GDS job takes
-   5 h 06 m, close to the 6-hour limit.
+1. **The first version kept the record in flip-flops.** 128 packets did not place, 96 routed
+   in just under GitHub's 6-hour limit, and 64 fitted.
+2. **Widening the `DLYR` counter by 4 bits broke timing** (−1.39 ns, slow corner). The
+   cause was one path from the PC through instruction memory and the pin compare to the write enable of every record flop. Tool
+   settings did not help; registering the recorder's inputs did. That build is `hw-freeze`, 57.7 MHz.
+3. **The record moved into SRAM**, 256 packets, and then the program did, from 64 words to 256 and
+   then 512. Placing IHP's macros on Tiny Tapeout's single-layer power grid follows the
+   approach of [Ken Pettit's Prism](https://github.com/kdp1965/ihp-um-janestreet-prism),
+   whose power-stripe scripts this repository uses.
+4. **The 512-word version failed to route**, with 676 errors, though the chip was only 29% full. Seven wires caused all of them. The placer had
+   packed the logic into the left 60% of the die, above the memories, and wires were pushed
+   across the macros. @@BUILD@@
 
-That build is the frozen hardware (tag `hw-freeze`). Everything after it is
-firmware, tools and documentation.
+@@TIMING@@
 
-## Writing a new program after the chip is made
+## Writing a program after the chip is made
 
-* ISA, timing rules and host protocol: [isa.md](isa.md).
-* Toolchain: `python -m wirespec asm | dis | run | cmds | replay`. It
-  assembles with line-numbered errors, runs on the reference model, emits the
-  exact SPI command stream, and rebuilds a run from a record file.
-* Board: [`tools/rp2350/wirespec_loader.py`](../tools/rp2350/wirespec_loader.py)
-  runs under MicroPython on the Tiny Tapeout demo board. It loads a `.hex`,
-  runs it, and saves the record for `python -m wirespec replay`. It uses the
-  same command module (`wirespec/host.py`) that drives the RTL in every
-  co-simulation, and its SPI framing is tested against a bit-level fake chip
-  under CPython. **It has not been run on a board or on silicon.**
-* Simulation: `WIRESPEC_RTL=1 python -m pytest` with Icarus Verilog on any
-  Linux machine, which CI does on every push. On Windows it falls back to
-  WSL.
+`python -m wirespec asm | dis | run | cmds | replay`: assemble, run on the reference
+model, produce the SPI commands, rebuild a run from a record.
+[`examples/asm`](../examples/asm) has commented programs to start from, and
+[`tools/bench.py`](../tools/bench.py) connects them to simulated devices.
+[`tools/rp2350/wirespec_loader.py`](../tools/rp2350/wirespec_loader.py) loads and runs a program from the
+demo board's MicroPython and collects its record, using the same command module that drives the RTL in simulation.
 
 ## Limits
 
-* **The record holds 64 packets.** It stops when full, so replay covers the
-  start of a run, not a sliding window. It does not limit what protocols the
-  chip can run; it limits how much of a run can be rebuilt. A one-byte I²C
-  read uses 50 packets, and a register-pointer write plus repeated-start
-  read (about 78) does not fit in one recording. Fixes, in order of cost:
-  periodic checkpoints so the record can wrap (firmware plus host), and SRAM
-  for the record (a bigger hardware change, being tried on a branch).
-* **Instruction memory is 64 words.** The demos use 19–63. The USB endpoint
-  fills it, so enumeration would need more memory.
-* **Speed.** Firmware sets the ceiling: 1.5 Mbit/s USB works, but 10 Mbit
-  Ethernet does not (its half-bit is 2.5 cycles at 50 MHz).
-* **The record captures inputs, not the outside world.** It shows what the
-  chip saw when it looked. Edge times are exact only when a `WAITP` was
-  already waiting for them, and the SPI demo marks the values that are only
-  bounded. Analog effects and anything between reads are invisible.
-* **Untested on hardware.** Nothing here has run on silicon or a demo
-  board yet. Every claim above is from RTL simulation, the gate-level
-  netlist simulation in CI, or the reference model.
-* **The monitor trades area against the record.** It went from 8 rules to 6
-  to pay for the larger record.
+* **Nothing here has run on silicon or a demo board.** Every claim is from proof, RTL or
+  gate-level simulation, or the reference model. No real PC, CAN bus or network has been connected.
+* **The live stream's receiver** for the demo board is written but has run only in an emulator of the
+  RP2350's PIO. Without it, the record covers the first 256 inputs of a run.
+* **Code is limited to 256 words**, and the largest three programs nearly fill it.
+* **The protocols are demonstrations, not complete stacks.** Ethernet takes frames up to 78 bytes, one at a
+  time; CAN has no error counters and only 11-bit identifiers; USB has no string descriptors.
+  [protocols.md](protocols.md) lists what each one lacks.
+* **USB, CAN and Ethernet need line drivers or transceivers** that the board would have to add.
+* **The record holds what the chip saw, not what happened.** Edges between two reads are
+  invisible, and the tools mark timings that are only bounded.
 
 ## How AI was used
 
-This project was built with an AI coding assistant (Anthropic's Claude, via
-Claude Code) throughout. The author set the direction and made the design
-decisions: the replay idea, what to build, what to cut, and when to freeze.
-The assistant wrote most of the code, tests and documentation under that
-direction, investigated the build failures, and ran the simulations. The
-project does not rely on trusting that output. Every claim in this write-up
-is backed by a test in `tests/` or `test/`, by CI on GitHub, or by the
-build logs. The bugs above (two in the model, one in the RTL) were found by tests, not
-by inspection.
-AI-written code was wrong several times along the way; each time it was
-caught by the model–RTL comparison, the replay check or the sign-off tools,
-and those cases are recorded in the git history.
+This project was built with an AI coding assistant (Anthropic's Claude, through Claude
+Code) throughout. The author set the direction and made the decisions: the replay
+idea, what to build, what to cut, when to freeze. The assistant wrote most of the
+code, tests, proofs and documentation, investigated the build failures and ran the simulations.
+
+The project does not rely on trusting that output. Every claim above is backed by a proof or a test in the
+repository, by CI, or by the build logs. AI-written code was wrong many times, and
+the table of bugs shows what caught it. Two lessons:
+
+* **An independent check is worth more than another review.** The `SHL` bug had
+  passed every hand-written test; random programs found it on their first long run.
+* **A model of the other side can be wrong too.** The CAN node passed its tests against a
+  simulated node that left 10 bits between frames where CAN requires 11. That, and a frame the chip had missed without
+  any test noticing, came to light only by looking at the waveform.

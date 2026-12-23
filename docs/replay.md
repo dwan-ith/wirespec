@@ -77,8 +77,10 @@ bursts of 256. If it does overflow, `full` is set and recording ends there, so
 the packets that came out never have a hole in them. While streaming, these
 pins do not show the heartbeat and fault bits.
 
-The receiving side on the demo board (a PIO program that samples on the strobe)
-is not written yet. In simulation the testbench plays that part.
+On the demo board, a three-instruction PIO program and DMA collect the packets in memory
+(`Stream` in [`tools/rp2350/wirespec_loader.py`](../tools/rp2350/wirespec_loader.py)). It has
+been tested in an emulator of the state machine, at 100 to 200 MHz and various clock
+phases, and not on a board. In simulation the testbench plays that part.
 
 ## Host interface
 
