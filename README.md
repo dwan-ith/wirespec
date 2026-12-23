@@ -194,7 +194,10 @@ yowasp-yosys tools/synth_top.ys
 
 ## Status
 
-- @@STATUS@@
+- **Hardware.** The 512-word design is laid out on 8×4 tiles at 50 MHz, with 2.0 ns
+  of setup slack in the slow corner. It passes routing, LVS and antenna checks, the
+  Tiny Tapeout precheck and the gate-level tests. Details are in the
+  [write-up](docs/writeup.md#the-build-honestly).
 - **Not yet done.** Nothing has run on silicon or a demo board. That includes
   the board loader, which is tested against a simulated chip.
 - **An earlier version** with the record in flip-flops is at the tag `hw-freeze`.

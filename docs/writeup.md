@@ -149,9 +149,22 @@ record; a tight loop of `IN` costs one packet each time.
    whose power-stripe scripts this repository uses.
 4. **The 512-word version failed to route**, with 676 errors, though the chip was only 29% full. Seven wires caused all of them. The placer had
    packed the logic into the left 60% of the die, above the memories, and wires were pushed
-   across the macros. @@BUILD@@
+   across the macros. Lowering the placement density
+   from 60 to 45 left 5 errors, all from one wire. The next build, with the same settings and the final RTL
+   fixes, had none. So the margin is thin: horizontal routing is the scarce resource on this process, and
+   a small change to the RTL can bring an error back.
 
-@@TIMING@@
+The 512-word layout, after routing, for a 20 ns clock (50 MHz):
+
+| Corner | Setup slack | Hold slack |
+|---|---:|---:|
+| Slow, 1.08 V, 125 °C | 2.04 ns | 0.64 ns |
+| Typical, 1.20 V, 25 °C | 8.34 ns | 0.30 ns |
+| Fast, 1.32 V, −40 °C | 11.10 ns | 0.10 ns |
+
+The slow corner would run at 55.7 MHz. The die is 35% full, with 1,740 flip-flops and four SRAM macros. There are no
+routing, LVS or antenna errors. In the slow corner 92 pins exceed the library's limit on signal rise
+time, and 15 its limit on load; the flow reports these as warnings, and the slacks above include their effect.
 
 ## Writing a program after the chip is made
 
