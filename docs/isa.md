@@ -172,6 +172,21 @@ loop:   tog1 0x01        # labels may share a line with an instruction
         halt
 ```
 
+`.equ NAME value` names a number. Code that assembles a program from Python can override
+it, as `tools/bench.py` does: `example("uart_echo", BIT=54)` is the same program at 921,600 baud.
+
+Programs to start from, all in [`examples/asm`](../examples/asm):
+
+| File | What it shows |
+|---|---|
+| [`blink.s`](../examples/asm/blink.s) | the smallest useful program |
+| [`uart_echo.s`](../examples/asm/uart_echo.s) | both shifters, sending and receiving at once |
+| [`spi_controller.s`](../examples/asm/spi_controller.s) | all four modes from one loop; data memory |
+| [`i2c_read.s`](../examples/asm/i2c_read.s) | open-drain pins, waiting for a stretched clock |
+| [`jtag_scan.s`](../examples/asm/jtag_scan.s), [`swd_id.s`](../examples/asm/swd_id.s) | subroutines; a pin that changes direction |
+| [`ps2_host.s`](../examples/asm/ps2_host.s) | following a clock the other side makes |
+| [`three_at_once.s`](../examples/asm/three_at_once.s) | three protocols in one loop |
+
 ## Host interface (SPI)
 
 The host talks to the chip over a mode-0 SPI port on `ui[0]` SCLK,
