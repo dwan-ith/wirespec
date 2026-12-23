@@ -205,3 +205,137 @@ class I2cTarget:
             self.state, self.n, self.sh = self.after, 0, 0
         if self.state == "send" and self.n < 8:
             self.pull = not self.regs.get(self.ptr, 0xFF) >> (7 - self.n) & 1
+
+
+class JtagChain:
+    """TAP controllers in a row, TDI to TDO.  ``ids``: an IDCODE for each
+    device, or None for one that has only a bypass register."""
+
+    #         state: (next with TMS 0, next with TMS 1), IEEE 1149.1 figure 6-1
+    NEXT = {"reset": ("idle", "reset"), "idle": ("idle", "sel-dr"),
+            "sel-dr": ("cap-dr", "sel-ir"), "cap-dr": ("shift-dr", "exit1-dr"),
+            "shift-dr": ("shift-dr", "exit1-dr"), "exit1-dr": ("pause-dr", "update-dr"),
+            "pause-dr": ("pause-dr", "exit2-dr"), "exit2-dr": ("shift-dr", "update-dr"),
+            "update-dr": ("idle", "sel-dr"),
+            "sel-ir": ("cap-ir", "reset"), "cap-ir": ("shift-ir", "exit1-ir"),
+            "shift-ir": ("shift-ir", "exit1-ir"), "exit1-ir": ("pause-ir", "update-ir"),
+            "pause-ir": ("pause-ir", "exit2-ir"), "exit2-ir": ("shift-ir", "update-ir"),
+            "update-ir": ("idle", "sel-dr")}
+
+    def __init__(self, ids, pins=(0, 1, 2, 3), delay: int = 8):
+        self.ids, self.pins, self.delay = ids, pins, delay
+        self.state, self.prev, self.dr = "pause-ir", 0, []
+        self.tdo, self.shown, self.change = 1, 1, 0
+
+    def __call__(self, t: int, pins: int) -> dict:
+        tck, tms, tdi = (pins >> p & 1 for p in self.pins[:3])
+        if tck and not self.prev:
+            if self.state == "cap-dr":           # the device next to TDO is first out
+                self.dr = [b for i in self.ids for b in ([0] if i is None else [i >> k & 1 for k in range(32)])]
+            elif self.state == "shift-dr" and self.dr:
+                self.dr = self.dr[1:] + [tdi]
+            self.state = self.NEXT[self.state][tms]
+        elif self.prev and not tck:
+            self.tdo = (self.dr[0] if self.dr else tdi) if self.state == "shift-dr" else 1
+            self.change = t + self.delay
+        self.prev = tck
+        if t >= self.change:
+            self.shown = self.tdo
+        return {self.pins[3]: self.shown}
+
+
+class SwdTarget:
+    """A debug port that wakes up in JTAG mode and answers reads of DPIDR."""
+
+    def __init__(self, dpidr: int, ack: int = 1, flip: int = 0, delay: int = 8):
+        self.data = [ack >> i & 1 for i in range(3)]
+        if ack == 1:
+            word = [dpidr >> i & 1 for i in range(32)]
+            self.data += word + [(sum(word) + flip) & 1]
+        self.delay, self.prev = delay, 0
+        self.bits: list[int] = []                # everything sampled while listening
+        self.swd = self.ready = False
+        self.out: list[int] = []
+        self.drive = self.shown = None
+        self.change = 0
+        self.requests: list[int] = []
+        self.turn = False
+
+    def __call__(self, t: int, pins: int) -> dict:
+        clk, dio = pins & 1, pins >> 1 & 1
+        if clk and not self.prev:
+            self._rise(t, dio)
+        self.prev = clk
+        if t >= self.change:
+            self.shown = self.drive
+        return {} if self.shown is None else {1: self.shown}
+
+    def _rise(self, t: int, dio: int) -> None:
+        if self.out or self.drive is not None:   # answering: a new bit after each rise
+            self.drive = self.out.pop(0) if self.out else None
+            self.change = t + self.delay
+            self.turn = self.drive is None       # the next clock is the turnaround
+            return
+        if self.turn:
+            self.turn = False
+            return
+        self.bits.append(dio)
+        if self.bits[-16:] == [0xE79E >> i & 1 for i in range(16)] and all(self.bits[-66:-16]):
+            self.swd = True
+        if self.swd and len(self.bits) >= 52 and self.bits[-52:] == [1] * 50 + [0, 0]:
+            self.ready, self.bits = True, []
+        if self.ready and len(self.bits) >= 8 and self.bits[-8]:
+            request = sum(b << i for i, b in enumerate(self.bits[-8:]))
+            self.requests.append(request)
+            self.bits = []
+            if request == 0xA5:
+                self.out = list(self.data)       # from the next rise on, the turnaround's
+
+
+class Ps2Keyboard:
+    """Answers each command with ``reply`` and keeps the clock (12.5 kHz)."""
+
+    HALF = 2000
+
+    def __init__(self, reply: bytes, flip: int = -1):
+        self.reply, self.flip = reply, flip      # flip: which byte goes out with wrong parity
+        self.commands: list[tuple[int, bool]] = []
+        self.low = 0
+        self.plan: list[tuple[int, int, int]] = []           # (when, clk, data)
+        self.clk = self.data = 1
+        self.sample: list[int] = []
+        self.got: list[int] = []
+
+    def __call__(self, t: int, pins: int) -> dict:
+        clk, dat = pins & 1, pins >> 1 & 1
+        if self.clk and not clk:
+            self.low += 1                        # the host holds the clock
+        elif self.clk:
+            if self.low > 5000 and not dat and not self.plan:
+                self._receive(t)                 # released after 100 us, with a start bit
+            self.low = 0
+        if self.sample and t >= self.sample[0]:
+            self.sample.pop(0)
+            self.got.append(dat)
+            if len(self.got) == 10:
+                byte = sum(b << i for i, b in enumerate(self.got[:8]))
+                self.commands.append((byte, sum(self.got[:9]) % 2 == 1 and self.got[9] == 1))
+        while self.plan and t >= self.plan[0][0]:
+            _, self.clk, self.data = self.plan.pop(0)
+        return {p: 0 for p, v in ((0, self.clk), (1, self.data)) if not v}
+
+    def _receive(self, t: int) -> None:
+        h, self.got = self.HALF, []
+        t += h
+        for i in range(10):                      # 8 data, parity, stop
+            self.plan += [(t, 0, 1), (t + h, 1, 1)]
+            self.sample.append(t + h)
+            t += 2 * h
+        self.plan += [(t - h // 2, 1, 0), (t, 0, 0), (t + h, 1, 0), (t + h + h // 2, 1, 1)]
+        t += 6 * h
+        for n, byte in enumerate(self.reply):
+            data = [byte >> i & 1 for i in range(8)]
+            for b in [0, *data, (sum(data) + 1 + (n == self.flip)) & 1, 1]:
+                self.plan += [(t - h // 2, 1, b), (t, 0, b), (t + h, 1, b)]
+                t += 2 * h
+            t += 5 * h

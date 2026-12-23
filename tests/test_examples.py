@@ -9,7 +9,8 @@ import pytest
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
 
-from bench import Bench, I2cTarget, SpiTarget, UartSender, example  # noqa: E402
+from bench import (  # noqa: E402
+    Bench, I2cTarget, JtagChain, Ps2Keyboard, SpiTarget, SwdTarget, UartSender, example)
 from wirespec import isa  # noqa: E402
 from wirespec.decoders import decode_i2c, decode_spi, decode_uart  # noqa: E402
 
@@ -121,3 +122,58 @@ def test_three_protocols_at_once():
     # the UARTs never disturb SCL: every period is 2.5 us, but for the repeated START
     gaps = [b - a for a, b in zip(clocks, clocks[1:])]
     assert min(gaps) == 125 and {g for g in gaps if g < 300} <= {125, 126, 127, 197}
+
+
+# ---- JTAG, SWD, PS/2
+
+def words(bench, label, n):
+    at = bench.program.labels[label]
+    return bench.m.mem[at:at + n]
+
+
+@pytest.mark.parametrize("ids", [
+    [0x4BA00477], [0x0BA02477, 0x16410041], [None, 0x4BA00477], [0x16410041, None, None, 0x20000001], [],
+    [0x10000001 * (i + 1) | 1 for i in range(8)]])
+def test_jtag_scan(ids):
+    """Any chain, devices without an IDCODE included."""
+    bench = Bench(example("jtag_scan"), [chain := JtagChain(ids)])
+    bench.run(100_000)
+    assert bench.m.halted and not bench.m.fault and chain.state == "idle"
+    [n] = words(bench, "count", 1)
+    lo_hi = words(bench, "ids", 16)
+    assert [lo_hi[2 * i] | lo_hi[2 * i + 1] << 16 for i in range(n)] == [i or 0 for i in ids]
+
+
+@pytest.mark.parametrize("dpidr", [0x2BA01477, 0x0BC11477, 0xFFFFFFFF])
+def test_swd_reads_the_id(dpidr):
+    target = SwdTarget(dpidr)
+    bench = Bench(example("swd_id"), [target])
+    bench.run(50_000)
+    assert bench.m.halted and target.requests == [0xA5]
+    assert words(bench, "ack", 1) == [1] and words(bench, "bad", 1) == [0]
+    lo, hi = words(bench, "id", 2)
+    assert lo | hi << 16 == dpidr
+
+
+def test_swd_trouble():
+    """WAIT, wrong parity, and nobody there."""
+    for target, ack, bad in ((SwdTarget(1, ack=2), 2, 0), (SwdTarget(0x2BA01477, flip=1), 1, 1), (None, 7, 0)):
+        bench = Bench(example("swd_id"), [target] if target else [])
+        bench.run(50_000)
+        assert bench.m.halted and words(bench, "ack", 1) == [ack] and words(bench, "bad", 1) == [bad]
+
+
+@pytest.mark.parametrize("command", [0xF4, 0xFF, 0x00, 0xED])
+def test_ps2_both_directions(command):
+    keyboard = Ps2Keyboard(b"\xfa\x1c\xf0\x1c")              # ACK, A pressed, A released
+    bench = Bench(example("ps2_host", COMMAND=command), [keyboard])
+    bench.run(400_000)
+    assert keyboard.commands == [(command, True)]
+    assert bench.m.halted and words(bench, "nak", 1) == [0]
+    assert words(bench, "got", 4) == [0xFA, 0x1C, 0xF0, 0x1C]
+
+
+def test_ps2_flags_bad_parity():
+    bench = Bench(example("ps2_host"), [Ps2Keyboard(b"\xfa\x1c\xf0\x1c", flip=2)])
+    bench.run(400_000)
+    assert words(bench, "got", 4) == [0xFA, 0x1C, 0x1F0, 0x1C]

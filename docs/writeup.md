@@ -4,7 +4,7 @@
 
 WireSpec is a protocol emulator whose protocols are firmware. A small deterministic
 processor (WS-24) drives eight pins, and a new protocol is a new program loaded over SPI. It has run
-UART, SPI in all four modes, I²C at 100 and 400 kHz, 1-Wire, CAN, a low-speed USB mouse
+UART, SPI in all four modes, I²C at 100 and 400 kHz, 1-Wire, JTAG, SWD, PS/2, CAN, a low-speed USB mouse
 and 10 Mbit/s Ethernet that answers `ping`, with no hardware block for any of them. What
 makes it different is that **the chip records every value it reads from outside, and
 nothing else**. The core is deterministic, so that record and the program are enough to
@@ -54,7 +54,10 @@ This is the idea of the `rr` debugger, applied to a chip.
 | UART, 9,600 to 921,600 baud | both directions at once | 16 | |
 | SPI modes 0 to 3 | controller | 55 | |
 | I²C at 100 and 400 kHz | controller, with clock stretching | 87 | |
-| All three together | UART in, UART out, I²C | 113 | one core, no interrupts |
+| JTAG | scans a chain for IDCODEs | 57 | devices without an IDCODE may be on it |
+| SWD | connects and reads the ID | 74 | one wire, driven by both ends in turn |
+| PS/2 | host, both directions | 67 | the keyboard makes the clock |
+| UART in, UART out and I²C together | | 113 | one core, no interrupts |
 | I²C | target, stretches the clock | 51 | |
 | SPI mode 0 | target | 40 | answers within half a clock of the controller |
 | 1-Wire | controller | 45 | |

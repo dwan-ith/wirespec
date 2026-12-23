@@ -258,16 +258,38 @@ def test_ethernet_answers_ping_on_rtl():
 
 
 def _example_benches():
-    from bench import Bench, I2cTarget, SpiTarget, UartSender, example
+    from bench import (Bench, I2cTarget, JtagChain, Ps2Keyboard, SpiTarget, SwdTarget,
+                       UartSender, example)
     reply = bytes([0x00, 0xEF, 0x40, 0x19])
     for bit in (54, 434):
         yield f"uart_{bit}", Bench(example("uart_echo", BIT=bit), [UartSender(0, bit * 1.01, b"Wire\x00\xff")]), 70 * bit
     for mode in range(4):
         yield f"spi_{mode}", Bench(example("spi_controller", MODE=mode), [SpiTarget(mode, reply)]), 5000
     yield "i2c", Bench(example("i2c_read"), [I2cTarget(0x48, {5: 0x1A, 6: 0xC3}, stretch=500)]), 20_000
+    yield "jtag", Bench(example("jtag_scan"), [JtagChain([0x16410041, None, 0x4BA00477])]), 20_000
+    yield "swd", Bench(example("swd_id"), [SwdTarget(0x2BA01477)]), 20_000
+    yield "ps2", Bench(example("ps2_host"), [Ps2Keyboard(b"\xfa\x1c\xf0\x1c")]), 300_000
     yield "three", Bench(example("three_at_once"), [
         I2cTarget(0x48, {i: i * 73 + 11 & 0xFF for i in range(256)}),
         UartSender(2, 438.4, b"\x05\xf0", start=9_000, gap=10)]), 40_000
+
+
+@pytest.mark.parametrize("name", ["uart_54", "uart_434", "spi_0", "spi_1", "spi_2", "spi_3", "i2c",
+                                  "jtag", "swd", "ps2", "three"])
+def test_examples_on_rtl(name):
+    """examples/asm: the RTL's pins equal the model's on every cycle, and the
+    streamed record rebuilds the run."""
+    from wirespec import replay
+    [(bench, cycles)] = [(b, c) for n, b, c in _example_benches() if n == name]
+    bench.run(cycles)
+    assert not bench.m.fault
+    rtl = bench.rtl(name)
+    end = bench.m.cycle - 3
+    want = [p for p in bench.pads if 3 < p[0] < end]
+    assert len(want) > 20 and [p for p in rtl["pads"] if 3 < p[0] < end] == want
+    assert not rtl["info"]["full"]
+    rebuilt = replay.replay(bench.program, replay.decode(rtl["packets"]))
+    assert len(rebuilt.states) >= bench.m.cycle * 0.8
 
 
 def test_can_node_on_rtl():
@@ -283,19 +305,3 @@ def test_can_node_on_rtl():
     assert len(want) > 100 and [p for p in rtl["pads"] if 3 < p[0] < end] == want
     assert not rtl["info"]["full"]
     assert len(replay.replay(bench.program, replay.decode(rtl["packets"])).states) >= bench.m.cycle * 0.8
-
-
-def test_examples_on_rtl():
-    """examples/asm: the RTL's pins equal the model's on every cycle, and the
-    streamed record rebuilds the run."""
-    from wirespec import replay
-    for name, bench, cycles in _example_benches():
-        bench.run(cycles)
-        assert not bench.m.fault, name
-        rtl = bench.rtl(name)
-        end = bench.m.cycle - 3
-        want = [p for p in bench.pads if 3 < p[0] < end]
-        assert len(want) > 20 and [p for p in rtl["pads"] if 3 < p[0] < end] == want, name
-        assert not rtl["info"]["full"], name
-        rebuilt = replay.replay(bench.program, replay.decode(rtl["packets"]))
-        assert len(rebuilt.states) >= bench.m.cycle * 0.8, name

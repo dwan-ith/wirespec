@@ -34,6 +34,8 @@ All of it is firmware, 16 to 255 instructions each, with no hardware block for a
 | **SPI** | controller in modes 0 to 3; target in mode 0 |
 | **I²C** | controller at 100 and 400 kHz; target with clock stretching |
 | **1-Wire** | controller |
+| **JTAG, SWD** | reads the IDs of the devices on a chain, or of a debug port |
+| **PS/2** | host: commands the keyboard and reads it |
 | **UART in, UART out and I²C together** | one core, no interrupts |
 
 [docs/protocols.md](docs/protocols.md) says how each works and what it lacks. The devices at the

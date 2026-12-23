@@ -27,6 +27,9 @@ conditions, and the debugger finds it by stepping back from the symptom.
 | 10BASE-T Ethernet † (below) | station: ARP and ping | 0 in; 2, 3 out | 244 + data | 325, streamed | no planted bug |
 | CAN 2.0A at 250 kbit/s † (below) | node: receives, acknowledges, arbitrates | 0 RXD, 1 TXD | 255 + data | streamed | no planted bug |
 | UART, SPI modes 0-3, I²C at 100 and 400 kHz, all three at once † | both ends of UART; controller of the others | see each file | 16 to 113 | streamed | [`examples/asm`](../examples/asm), `tests/test_examples.py` |
+| JTAG † | reads the IDCODE of every device on a chain | 0 TCK, 1 TMS, 2 TDI, 3 TDO | 57 | streamed | [`jtag_scan.s`](../examples/asm/jtag_scan.s) |
+| SWD † | switches a debug port from JTAG and reads its ID | 0 SWCLK, 1 SWDIO | 74 | streamed | [`swd_id.s`](../examples/asm/swd_id.s) |
+| PS/2 † | host: sends a command, receives scan codes | 0 CLK, 1 DATA (open-drain) | 67 | streamed | [`ps2_host.s`](../examples/asm/ps2_host.s) |
 | Low-speed USB, minimal (below) | device endpoint | 0 D−, 1 D+ | 63 | 55 | no planted bug; the record shows where in each bit it sampled |
 
 ## I²C target with clock stretching
