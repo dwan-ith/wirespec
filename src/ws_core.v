@@ -211,7 +211,10 @@ module ws_core (
             out_shadow <= 0; oe <= 0; od <= 0;
             mon_en <= 0; mon_clr <= 0; emit_we <= 0; emit_val <= 0;
             cycle_lo <= 0;
-            for (i = 0; i < 8; i = i + 1) regs[i] <= 0;
+            // All of it, though nothing reads the stack or the wait registers before
+            // writing them: a run then starts from one state (formal/prove.py).
+            for (i = 0; i < 8; i = i + 1) begin regs[i] <= 0; stack[i] <= 0; end
+            wait_mask <= 0; wait_value <= 0; wait_timeout <= 0; wait_count <= 0;
             tx_per <= 0; tx_cnt <= 0; tx_sh <= 0; tx_hold <= 0; tx_pin <= 0;
             tx_diff <= 0; tx_msb <= 0; tx_full <= 0;
             tx_left <= 0; tx_n <= 0; tx_hold_n <= 0;

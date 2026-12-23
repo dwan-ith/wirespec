@@ -78,3 +78,8 @@ jobs:
 
       - name: Elaborate and synthesise the whole chip
         run: yowasp-yosys tools/synth_top.ys
+
+      - name: Prove that the replay record is complete and kept
+        run: |
+          python formal/prove.py --mutants
+          python formal/prove_recorder.py --mutants

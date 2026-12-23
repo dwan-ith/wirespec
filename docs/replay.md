@@ -104,10 +104,43 @@ the record instead of from pins. It raises `Divergence` when:
   different cycle from the model;
 - a reserved bit is set.
 
+## Proof that the record is complete
+
+"Record every input" is easy to claim and easy to get wrong: one forgotten path from
+a pin to a flag and a replay goes quietly astray. So it is proved, on
+the Verilog in `src/ws_core.v`:
+
+> Take two copies of the core with the same program. Give each its own pins and its own
+> host mailbox, any values on any cycle. As long as the two report the same events to the recorder, every
+> register, every output and every memory access of the two is the same on every cycle.
+
+It holds for every program and every run length. The method is induction, with three SAT queries: one clock of
+reset makes all registers equal; from equal registers, one more clock with the same
+events leaves them equal; and equal registers with the same events give equal outputs.
+The registers (61, 532 bits) are read from the synthesised netlist, so a
+new one cannot be forgotten. The only two allowed to differ are the receive shifter's
+collected samples and its finished word, which are on their way to an `RX` that records them.
+
+`python formal/prove.py` takes half a minute. `--mutants` also breaks the recorder in
+six ways, such as recording 7 of 8 pins or letting a pin reach a flag, and checks that the
+proof fails each time. The first run found that reset left the call stack and the wait registers as they
+were. Nothing could read them, but they are now cleared.
+
+`python formal/prove_recorder.py` proves the other half, on `src/ws_rec.v`: a packet
+that leaves the buffer, live or over the host port, is the one that was written; packets
+leave in order and once each; an unsent one is never overwritten; after a loss nothing more is accepted, so
+there is no gap; and a receiver that takes four bits at each rising strobe gets the
+packet. It runs in seconds and has six mutants of its own.
+
+What neither covers: the time stamped into each packet, and that the Python model
+computes what the RTL does. Those rest on the tests below.
+
 ## Verification
 
 | Check | What it shows | Where |
 |---|---|---|
+| Completeness proof | No outside value affects the core without being recorded | `formal/prove.py` |
+| Recorder proof | Packets come out as written, in order, without gaps | `formal/prove_recorder.py` |
 | RTL replay exactness | The rebuilt state equals the RTL's real state on **every** cycle, with seeded random pin stimulus and mailbox writes during the run that the replay never sees. Covers `IN`, `HOST`, all three `WAITP` outcomes (immediate, after waiting, timeout), runs of more than 8191 cycles (`TIME` packets), `DLYR` delays longer than 4095 cycles, and a full buffer (exact prefix). | `tools/cosim_replay.py`, `tests/test_cosim.py` |
 | Random programs | Programs over the whole instruction set, with random pins and mailbox writes, streamed live: the full state, both shifters included, matches on every cycle. One seed in three is hostile code that ends in faults. | `tools/fuzz_core.py`, `tests/test_cosim.py` |
 | Model replay exactness | The same property on the model, 8 seeds × 3 programs | `tests/test_replay.py` |
@@ -149,6 +182,6 @@ the record instead of from pins. It raises `Divergence` when:
 - Pins the firmware never reads are not in the record, because they cannot
   affect execution. (The older 32-entry edge-trace FIFO that captured them was
   removed to make room at 8x4; see the README status.)
-- Exactness is shown by simulation, not formally. The full state is compared
-  on the RTL; on the gate-level netlist only the output pin is compared, for
-  one program.
+- That the record is complete is proved; that the model matches the RTL is
+  shown by simulation. The full state is compared on the RTL; on the gate-level
+  netlist only output pins are compared, for two programs.

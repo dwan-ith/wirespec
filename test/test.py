@@ -376,3 +376,110 @@ async def test_usb_mouse(dut):
     sent = [p for who, p in bus.packets if who == "device"]
     dut._log.info("usb mouse: %d packets sent, %d bus changes match the model within %d cycles; report %s",
                   len(sent), len(pads), worst, report.hex(" "))
+
+
+# ------------------------------------------- shifters, data memory, stream
+# Both shifters run at once while the program keeps the words in data memory,
+# and the record leaves the chip live on uo_out.  It holds more packets than
+# the buffer, and the pins rebuilt from it must match the chip's.
+
+STREAM_PROGRAM = """
+.equ COUNT 300
+        setm 0x0C
+        li r1, 9
+        li r5, 0x11F      # clear 32 words of data memory
+        li r4, 0
+clear:  stw r4, r5
+        addi r5, -1
+        mov r3, r5
+        andi r3, 0x100
+        jnz clear
+        tcfg r1, 2, diff  # TX on pins 2 and 3, 9 cycles a bit
+        li r2, 11
+        rcfg r2, 4, 8     # RX: 8 samples of pin 4, 11 cycles apart
+        li r6, COUNT
+        li r5, 0x100
+loop:   rx r3
+        ldw r4, r5        # mix with what is stored there
+        xor r3, r4
+        stw r3, r5
+        addi r5, 1
+        andi r5, 0x1F
+        ori r5, 0x100
+        tx r3, 8
+        addi r6, -1
+        jnz loop
+        tx r3, 0          # until the last bit is out
+        halt
+"""
+
+
+@cocotb.test()
+async def test_stream(dut):
+    from wirespec import host, isa, replay
+
+    cocotb.start_soon(Clock(dut.clk, CLK_NS, unit="ns").start())
+    code = isa.assemble(STREAM_PROGRAM, "stream")         # what the chip is given
+    prog = isa.assemble(STREAM_PROGRAM + f"\n.space {288 - len(code.words)}\n", "stream")
+    await reset_dut(dut, 0x00)
+    for cmd in host.load_commands(code.words):
+        await spi_xfer(dut, cmd)
+
+    state = {"on": True}
+    seen, nibbles = [], []
+
+    async def stimulus():
+        x = 0x5A
+        while state["on"]:
+            x = (x * 1103515245 + 12345) & 0x7FFFFFFF
+            dut.external.value = (x >> 8) & 0x10
+            await ClockCycles(dut.clk, 5 + (x >> 20) % 41)
+
+    async def watch():
+        prev, cycle, strobe = None, 0, 1
+        while state["on"]:
+            await FallingEdge(dut.clk)
+            uo = int(dut.uo_out.value)
+            if uo >> 2 & 1 and not strobe:
+                nibbles.append(uo >> 4)
+            strobe = uo >> 2 & 1
+            v = (int(dut.uio_oe.value) & 0x0C, int(dut.uio_out.value) & 0x0C)
+            if v != prev:
+                seen.append((cycle, *v))
+                prev = v
+            cycle += 1
+
+    stim = cocotb.start_soon(stimulus())
+    # Stream first, without running, so the heartbeat is off the strobe pin.
+    await spi_xfer(dut, host.cmd(host.CTRL, host.CTRL_STREAM))
+    mon = cocotb.start_soon(watch())
+    await spi_xfer(dut, host.cmd(host.CTRL, host.CTRL_STREAM | host.CTRL_RUN))
+    for _ in range(200):
+        st = host.parse_status(await spi_xfer(dut, host.cmd(host.RD_STATUS)))
+        if st["halted"]:
+            break
+    await ClockCycles(dut.clk, 100)                       # the last packets
+    state["on"] = False
+    await stim
+    await mon
+    assert st["halted"] and not st["fault"], st
+    info = host.parse_rec_stat(await spi_xfer(dut, host.cmd(host.RD_REC_STAT)))
+    assert info["stopped"] and not info["full"] and info["count"] == 0, info
+
+    assert len(nibbles) % 8 == 0
+    packets = [int("".join(f"{n:x}" for n in nibbles[i:i + 8]), 16) for i in range(0, len(nibbles), 8)]
+    assert len(packets) == 301                            # 300 words and STOP
+    states = replay.replay(prog, replay.decode(packets)).states
+    rebuilt, prev = [], None
+    for s, m in enumerate(states):
+        v = (m.oe & 0x0C, m.out_shadow & 0x0C)
+        if v != prev:
+            rebuilt.append((s, *v))
+            prev = v
+    after = [e for e in seen if e[1]]
+    rebuilt = [e for e in rebuilt if e[1]]
+    assert len(after) == len(rebuilt) > 500, (len(after), len(rebuilt))
+    offset = after[0][0] - rebuilt[0][0]
+    assert [(c - offset, oe, o) for c, oe, o in after] == rebuilt
+    dut._log.info("stream: %d packets rebuilt %d cycles; %d output changes match the chip",
+                  len(packets), len(states), len(rebuilt))

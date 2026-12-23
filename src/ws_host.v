@@ -56,7 +56,8 @@ module ws_host (
     input  wire [7:0]  pc_in
 );
 
-    reg sclk_s1, sclk_s2, cs_s1, cs_s2, mosi_s1;
+    // The host's clock is not ours: two flops each before anything uses them.
+    reg sclk_m, sclk_s1, sclk_s2, cs_m, cs_s1, mosi_m, mosi_s1;
     reg [23:0] shreg;
     reg [23:0] resp;
     reg [5:0]  bitcnt;
@@ -79,7 +80,8 @@ module ws_host (
 
     always @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
-            sclk_s1 <= 0; sclk_s2 <= 0; cs_s1 <= 1; cs_s2 <= 1; mosi_s1 <= 0;
+            sclk_m <= 0; sclk_s1 <= 0; sclk_s2 <= 0; cs_m <= 1; cs_s1 <= 1;
+            mosi_m <= 0; mosi_s1 <= 0;
             shreg <= 0; resp <= 0; bitcnt <= 0; imem_cur <= 0; rule_ptr <= 0;
             remaining <= 0; mode <= 0;
             rec_raddr_q <= 0; rec_pend <= 0; rec_half <= 0;
@@ -90,9 +92,9 @@ module ws_host (
             force_pins <= 0; force_en <= 0; host_data <= 0; mon_lock <= 0;
             rec_stream <= 0;
         end else if (ena) begin
-            sclk_s1 <= sclk;  sclk_s2 <= sclk_s1;
-            cs_s1 <= cs_n;    cs_s2 <= cs_s1;
-            mosi_s1 <= mosi;
+            sclk_m <= sclk;  sclk_s1 <= sclk_m;  sclk_s2 <= sclk_s1;
+            cs_m <= cs_n;    cs_s1 <= cs_m;
+            mosi_m <= mosi;  mosi_s1 <= mosi_m;
             imem_we <= 0; rule_we <= 0; host_rst <= 0;
             imem_rd <= 0; imem_rd_q <= imem_rd;
             if (imem_rd_q) resp <= imem_rdata;
