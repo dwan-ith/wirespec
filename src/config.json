@@ -13,7 +13,10 @@
 
   "//": "PL_TARGET_DENSITY_PCT - You can increase this if Global Placement fails with error GPL-0302.",
   "//": "Users have reported that values up to 80 worked well for them.",
-  "PL_TARGET_DENSITY_PCT": 60,
+  "//": "WireSpec: 60 packed every cell into the left 60% of the die, right above the 512-word",
+  "//": "macros, and routing overflowed there (676 to 1196 DRC errors, wires pushed across the",
+  "//": "macros).  The logic needs about 23, so spread it out.",
+  "PL_TARGET_DENSITY_PCT": 45,
 
   "//": "CLOCK_PERIOD - Increase this in case you are getting setup time violations.",
   "//": "The value is in nanoseconds, so 20ns == 50MHz.",

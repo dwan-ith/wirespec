@@ -4,7 +4,13 @@ name: gds
 # shuttle (March 2027, CMOS5L), then run the precheck and the gate-level
 # testbench.  Mirrors TinyTapeout/ttihp-verilog-template.
 on:
-  push:
+  push:                      # hours of work: only when something it reads has changed
+    paths:
+      - "src/**"
+      - "test/**"
+      - "info.yaml"
+      - "*.py"
+      - ".github/workflows/gds.yaml"
   workflow_dispatch:
 
 jobs:
