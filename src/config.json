@@ -15,8 +15,12 @@
   "//": "Users have reported that values up to 80 worked well for them.",
   "//": "WireSpec: 60 packed every cell into the left 60% of the die, right above the 512-word",
   "//": "macros, and routing overflowed there (676 to 1196 DRC errors, wires pushed across the",
-  "//": "macros).  The logic needs about 23, so spread it out.",
+  "//": "macros).  35 was worse than 45 too: longer wires.",
   "PL_TARGET_DENSITY_PCT": 45,
+
+  "//": "WireSpec: Metal3, the only horizontal routing layer, ran out of tracks at the default 0.3",
+  "//": "(30% held back), and the router sent one net across a macro.  At 0.2 nothing overflows.",
+  "GRT_ADJUSTMENT": 0.2,
 
   "//": "CLOCK_PERIOD - Increase this in case you are getting setup time violations.",
   "//": "The value is in nanoseconds, so 20ns == 50MHz.",
