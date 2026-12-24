@@ -49,7 +49,7 @@ This is the idea of the `rr` debugger, applied to a chip.
 | Protocol | Role | Words | What is hard about it |
 |---|---|---:|---|
 | 10BASE-T Ethernet | answers ARP and `ping` | 244 | 4 samples to a bit at 40 MHz; recovers clock and data, CRC-32 both ways |
-| CAN 2.0A, 250 kbit/s | full node | 255 | stuffing, CRC-15 and arbitration inside each bit; acknowledges one bit after the CRC |
+| CAN 2.0A, 250 kbit/s | node, without error counters | 255 | stuffing, CRC-15 and arbitration inside each bit; acknowledges one bit after the CRC |
 | Low-speed USB mouse | whole device, enumeration included | 252 | must answer within 6.5 bit times; CRC5 and CRC16 as bits go by |
 | UART, 9,600 to 921,600 baud | both directions at once | 16 | |
 | SPI modes 0 to 3 | controller | 55 | |

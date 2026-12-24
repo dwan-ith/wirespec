@@ -1,25 +1,29 @@
 # WireSpec
 
-**A protocol emulator chip that records what it reads, so its firmware can be
-debugged backwards.** Built for the Jane Street protocol emulator ASIC
-competition (Tiny Tapeout IHP SG13CMOS5L, 8x4 tiles, 50 MHz, top module
-`tt_um_wirespec`).
+**A protocol emulator chip you can debug backwards.**
 
-WireSpec drives eight protocol pins from a small deterministic processor
-(WS-24) whose firmware is loaded over SPI. The protocol is whatever the
-firmware says: UART, SPI, I2C, CAN, USB, 10 Mbit/s Ethernet, or one nobody
-has thought of yet.
+Your firmware reads a sensor correctly on the bench and wrongly in the field. By the
+time you see the bad byte, the moment that caused it is gone. WireSpec keeps it: the
+chip records every value it reads from outside, and from that record alone your computer
+rebuilds **every clock cycle it ran**, with all registers, flags and pins. Then you step back from the bad
+byte to the instruction that caused it. No logic analyser, and no need to make it fail again.
 
-The core is fully deterministic: no interrupts, fixed instruction timing. So
-the only things that can make one run differ from another are the values it
-reads from outside. The chip **records exactly those values** (pin samples,
-host mailbox reads, how each pin wait ended), each with the cycle it was taken on. From that record and the program, the host **rebuilds every
-cycle the chip executed**: PC, all registers, flags and pin outputs. It is the
-idea behind the `rr` debugger, in silicon.
+* **Any protocol, in software.** Ten so far, from UART to CAN, low-speed USB and 10 Mbit/s
+  Ethernet that answers `ping`. The chip has no hardware block for any of them.
+* **A small record.** The Ethernet ping is 155,000 cycles, rebuilt from 1,300 bytes. The chip holds the first 256
+  values, or streams them all off as it runs. It works because the
+  core is fully deterministic: only what it reads can make two runs differ.
+* **Proved complete.** For any program, nothing from outside can reach the
+  core without being recorded. The proof is on the Verilog itself.
+* **Read by others' tools.** sigrok and Wireshark decode the simulated chip's pins correctly.
+* **Laid out.** 8×4 Tiny Tapeout tiles on IHP SG13CMOS5L at 50 MHz; it passes the precheck and gate-level tests.
+  It has not been made yet, and nothing has run on a board.
 
-**Start here: [docs/writeup.md](docs/writeup.md)**, a short account of what
-the chip does, the evidence, the build, the limits and how AI was used. To
-write a program for it, see [docs/isa.md](docs/isa.md).
+Built for the Jane Street protocol emulator ASIC competition; the top module is `tt_um_wirespec`.
+
+**Read next: the [write-up](docs/writeup.md)**, on the design, the evidence, the build, the limits and how
+AI was used. To see a bug found backwards, take the [1-Wire walkthrough](docs/onewire.md). To write a program,
+see the [instruction set](docs/isa.md).
 
 ## What it speaks
 
@@ -28,7 +32,7 @@ All of it is firmware, 16 to 255 instructions each, with no hardware block for a
 | | |
 |---|---|
 | **10 Mbit/s Ethernet** | answers ARP and `ping` |
-| **CAN 2.0A** | full node at 250 kbit/s: acknowledges, signals errors, arbitrates |
+| **CAN 2.0A** | node at 250 kbit/s: acknowledges, signals errors, arbitrates |
 | **Low-speed USB** | a mouse that enumerates |
 | **UART** | 9,600 to 921,600 baud, both directions at once |
 | **SPI** | controller in modes 0 to 3; target in mode 0 |
