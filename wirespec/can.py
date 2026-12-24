@@ -30,6 +30,10 @@ class Frame:
     rtr: bool = False
     dlc: int = -1
 
+    def __post_init__(self):
+        if not 0 <= self.id < 0x7F0:             # CAN 2.0A, 3.1.1: the top seven bits
+            raise ValueError(f"identifier {self.id:#x} is not allowed")      # are never all 1
+
     def body(self) -> list[int]:
         """SOF to the end of the CRC, before stuffing."""
         dlc = len(self.data) if self.dlc < 0 else self.dlc

@@ -171,13 +171,13 @@ class Device:
         return 0 if self.low else 1
 
 
-def run_rtl(fixed: bool, hold: int) -> dict:
-    program = isa.assemble(firmware(fixed))
-    budget = 480 * US + 480 * US + 8 * SLOT + 8 * NBYTES * SLOT + 2000
+def run_rtl(fixed: bool, hold: int, nbytes: int = NBYTES) -> dict:
+    program = isa.assemble(firmware(fixed, nbytes))
+    budget = 480 * US + 480 * US + 8 * SLOT + 8 * nbytes * SLOT + 2000
     cmds, stat_idx = cr.build_commands(program.words, budget, [])
     (cr.TEST / "host_cmds.hex").write_text("\n".join(f"{c & 0xFFFFFF:06x}" for c in cmds) + "\n")
     proc = sim.run("tb_top.v", sim.TOP_SOURCES, ["+ow", f"+ow_hold={hold}", "+ext=01"], "tb_demo_onewire")
-    resp, dev_log = [], []
+    resp, dev_log, pads = [], [], []
     for line in proc.stdout.splitlines():
         p = line.split()
         if not p:
@@ -188,9 +188,11 @@ def run_rtl(fixed: bool, hold: int) -> dict:
             dev_log.append(("M", int(p[1]), 0))
         elif p[0] == "OWD":
             dev_log.append(("D", int(p[1]), int(p[2])))
+        elif p[0] == "EDGE":
+            pads.append((int(p[1]) + 1, int(p[2], 16)))
     words, info = cr.read_record(resp, stat_idx)
     return {"program": program, "timeline": Timeline.from_record(program, words),
-            "words": words, "info": info, "dev_log": dev_log}
+            "words": words, "info": info, "dev_log": dev_log, "pads": pads}
 
 
 def master_falls(tl: Timeline) -> list[int]:

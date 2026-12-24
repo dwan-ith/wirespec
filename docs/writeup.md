@@ -100,6 +100,12 @@ hand-written cases (all `WAITP` outcomes, long delays, full buffer, faults) and 
 of them hostile code that ends in faults. The Ethernet, USB, CAN and example programs also run on the RTL, and
 the pins must equal the model's on every cycle.
 
+**Read by software written by others.** The other side of each bus was written for this project, so a
+misreading of a protocol could hide on both sides. In CI the RTL's pins therefore also go to
+[sigrok](https://sigrok.org)'s logic analyser decoders, which read UART, SPI in all four modes, I²C, 1-Wire, JTAG, SWD, PS/2, CAN and
+the USB mouse's enumeration as intended. Wireshark finds every checksum of the Ethernet exchange good and pairs the ping
+with its reply; the step from Manchester code to bytes is still this project's.
+
 **On the gates.** The Tiny Tapeout gate-level test runs protocols on the hardened netlist, then
 reads the record from it, both over SPI and as a live stream, and the pins rebuilt from the record
 must match the netlist's, change for change.
@@ -117,6 +123,7 @@ must match the netlist's, change for change.
 | `WAITP` retired a cycle late | model | replay |
 | A released pin read back too early | model | random programs, run freely: replay cannot see this kind |
 | A flipped reserved bit went unnoticed | packet format | fault injection |
+| Test traffic used CAN identifiers that the standard forbids | simulated bus | sigrok |
 
 The `SHL` bug is in the frozen `hw-freeze` hardware. It had passed every test written by hand.
 

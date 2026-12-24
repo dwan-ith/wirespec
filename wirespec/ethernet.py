@@ -75,7 +75,7 @@ def receive(edges: list[tuple[float, int]]) -> dict:
         raise EthernetError("runt")
     if zlib.crc32(body) != int.from_bytes(fcs, "little"):
         raise EthernetError("bad FCS")
-    return {"body": body, "worst_edge": worst}
+    return {"body": body, "fcs": fcs, "worst_edge": worst}
 
 
 # ---- just enough of the protocols above it

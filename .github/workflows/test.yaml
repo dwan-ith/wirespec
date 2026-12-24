@@ -62,6 +62,24 @@ jobs:
             test/tb.fst
             test/results.xml
 
+  external:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repo
+        uses: actions/checkout@v4
+
+      - name: Install Icarus Verilog, sigrok and tshark
+        run: sudo apt-get update && sudo DEBIAN_FRONTEND=noninteractive apt-get install -y iverilog sigrok-cli tshark
+
+      - name: Get sigrok's current decoders
+        run: |
+          git init -q sigrok && cd sigrok
+          git fetch -q --depth 1 https://github.com/sigrokproject/libsigrokdecode 71f451443029322d57376214c330b518efd84f88
+          git checkout -q FETCH_HEAD
+
+      - name: Other people's decoders on the RTL's pins
+        run: SIGROKDECODE_DIR=$PWD/sigrok/decoders python3 tools/external.py
+
   synth:
     runs-on: ubuntu-24.04
     steps:

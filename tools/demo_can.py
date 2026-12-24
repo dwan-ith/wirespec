@@ -370,11 +370,11 @@ def network(*queues, ppm=(0, 0), **kw) -> tuple[Bench, list[can.Node]]:
 def scenario() -> tuple[Bench, list[can.Node]]:
     """A question and its answer; a remote frame; then two other nodes start a
     frame together with the chip, and it has to lose the arbitration."""
-    bench, (a, b) = network([can.Frame(0x7F0, b"hello")], [], ppm=(500, -500))
+    bench, (a, b) = network([can.Frame(0x7E0, b"hello")], [], ppm=(500, -500))
     bench.run(60_000, until=lambda _: not a.queue)
     a.queue.append(can.Frame(0x200, b"CAN"))
     b.queue.append(can.Frame(0x100, b"first"))
-    bench.run(75_000, until=lambda _: any(e[0] == "received" and e[1].id == 0x7F1 for e in a.log))
+    bench.run(75_000, until=lambda _: any(e[0] == "received" and e[1].id == 0x7E1 for e in a.log))
     bench.run(2_000)
     return bench, [a, b]
 

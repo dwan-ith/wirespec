@@ -202,7 +202,8 @@ The other nodes are [`wirespec/can.py`](../wirespec/can.py), each with its own c
 frames with only the minimum gap between them, clocks 0.4% off either way, ties in arbitration, and
 random traffic.
 
-**Limits.** Only 11-bit identifiers: it sits out extended frames without acknowledging
+**Limits.** The answer's identifier is the question's plus one, so a question under 0x7EF would get one
+that CAN does not allow (0x7F0). Only 11-bit identifiers: it sits out extended frames without acknowledging
 them. It keeps one answer waiting, and frames that arrive meanwhile are acknowledged but
 not answered. While it builds an answer (20 to 70 µs) it does not listen. There are no error counters, so
 it never goes error-passive or bus-off, which a real node must. It needs an external transceiver,

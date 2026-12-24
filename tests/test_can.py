@@ -29,7 +29,7 @@ def errors(node):
 def test_frame_format():
     rng = random.Random(1)
     for _ in range(300):
-        f = Frame(rng.randrange(2048), rng.randbytes(rng.randrange(9)), dlc=-1)
+        f = Frame(rng.randrange(0x7F0), rng.randbytes(rng.randrange(9)), dlc=-1)
         body = f.body()
         assert crc15(body) == [0] * 15                      # a frame with its CRC divides
         wire = stuff(body)
@@ -42,7 +42,7 @@ def test_frame_format():
 
 
 @pytest.mark.parametrize("data", [b"", b"\x00" * 8, b"\xff" * 8, b"\xaa\x55", b"WireSpec"])
-@pytest.mark.parametrize("ident", [0x000, 0x7FE, 0x123])
+@pytest.mark.parametrize("ident", [0x000, 0x7EE, 0x123])
 def test_answers_every_frame(ident, data):
     bench, (a, b) = d.network([Frame(ident, data)], [])
     bench.run(70_000)
@@ -69,7 +69,7 @@ def test_loses_arbitration_and_still_receives():
     """The answer (0x201) starts together with 0x200 and 0x100 of others."""
     bench, (a, b) = d.network([Frame(0x200, b"ask")], [])
     bench.run(29_000)
-    a.queue += [Frame(0x7F0, b"low"), Frame(0x010, b"hi")]
+    a.queue += [Frame(0x7E0, b"low"), Frame(0x010, b"hi")]
     b.queue += [Frame(0x011, b"first"), Frame(0x200, b"tie")]
     bench.run(250_000)
     everything = got(a) + got(a, "sent")
@@ -99,7 +99,7 @@ def test_remote_frame_is_acknowledged_not_answered():
 @pytest.mark.parametrize("ppm", [(-4000, 4000), (4000, -4000), (3000, 3000)])
 def test_clock_tolerance(ppm):
     """Long runs without edges, from nodes 0.4% fast and slow."""
-    ask = [Frame(0x7FF - 16 * i, bytes([0xF0, 0x0F] * 4)) for i in range(3)]
+    ask = [Frame(0x7DF - 16 * i, bytes([0xF0, 0x0F] * 4)) for i in range(3)]
     bench, (a, b) = d.network(ask, [], ppm=ppm)
     bench.run(200_000)
     assert len(got(a, "sent")) == 3 and not errors(a) and not errors(b)
@@ -108,7 +108,7 @@ def test_clock_tolerance(ppm):
 
 def test_random_traffic():
     rng = random.Random(7)
-    ask = [Frame(rng.randrange(0, 2047), rng.randbytes(rng.randrange(9))) for _ in range(6)]
+    ask = [Frame(rng.randrange(0, 0x7EF), rng.randbytes(rng.randrange(9))) for _ in range(6)]
     bench, (a, b) = d.network(ask[:3], ask[3:], ppm=(1000, -2000))
     bench.run(500_000)
     assert sorted(got(a, "sent") + got(b, "sent")) == sorted(map(key, ask))
@@ -120,7 +120,7 @@ def test_random_traffic():
 def test_hears_every_frame_back_to_back():
     """Remote frames with only the 11 recessive bits between them.  The chip is
     the only one to acknowledge, so any frame it misses is an error."""
-    ask = [Frame(0x7F0 - 2 * i, b"", True, i) for i in range(8)]
+    ask = [Frame(0x7E0 - 2 * i, b"", True, i) for i in range(8)]
     bench, (a,) = d.network(ask, ppm=(900,))
     bench.run(110_000, until=lambda _: not a.queue)
     assert got(a, "sent") == [key(f) for f in ask]

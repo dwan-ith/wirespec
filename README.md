@@ -77,6 +77,7 @@ tested against a bit-level fake chip; **not yet run on a board**).
   `python formal/prove.py` takes half a minute.
 - **Compared on every cycle.** The record that leaves the chip's pins rebuilds the RTL's full
   state, for hand-written cases, for random programs, and for the protocols above.
+- **Read by others' software.** sigrok and Wireshark decode the RTL's pins in CI.
 - **Checked on the gates.** The gate-level test rebuilds two runs from the
   hardened netlist's record, one of them streamed live, and the pins match change for change.
 - **It found real bugs**, two of them in the RTL. They are listed in
@@ -137,6 +138,7 @@ RTL co-simulation and the board loader.
 | Random programs | the same, for programs over the whole instruction set | `tools/fuzz_core.py` |
 | Protocols on the RTL | Ethernet, USB, CAN, 1-Wire, SPI, I²C and UART against simulated devices | `tests/test_cosim.py` |
 | Protocols on the model | error cases, clock tolerance, jitter, lost packets | `tests/test_*.py` |
+| Outside decoders | sigrok reads nine protocols from the RTL's pins, Wireshark the Ethernet frames | `tools/external.py` |
 | Fault injection | every one of 564 single corruptions of a record is detected | `tests/test_replay.py` |
 | Contract checks | Z3 proves the timing of programs generated from `.ws` files | `wirespec/certcheck.py` |
 | Chip testbench | protocols, record, live stream and USB through the chip's ports, on the RTL and the hardened netlist | `test/test.py` |
