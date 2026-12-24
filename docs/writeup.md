@@ -134,7 +134,7 @@ The `SHL` bug is in the frozen `hw-freeze` hardware. It had passed every test wr
 | 1-Wire Read ROM | 58 (232 B) | 229,994 | 3,965 | 4.6 MB |
 | Ethernet, ARP and ping | 325 (1,300 B) | 155,067 | 477 | 3.1 MB |
 | I²C one-byte read | 50 (200 B) | 10,929 | 219 | 219 kB |
-| CAN, four frames | 493 (1,972 B) | 70,605 | 143 | 1.4 MB |
+| CAN, four frames | 504 (2,016 B) | 70,596 | 140 | 1.4 MB |
 | UART receiver, 6 bytes | 61 (244 B) | 7,118 | 117 | 142 kB |
 | SPI READ ID at 1 MHz | 43 (172 B) | 1,354 | 31 | 27 kB |
 
