@@ -153,7 +153,9 @@ record; a tight loop of `IN` costs one packet each time.
 3. **The record moved into SRAM**, 256 packets, and then the program did, from 64 words to 256 and
    then 512. Placing IHP's macros on Tiny Tapeout's single-layer power grid follows the
    approach of [Ken Pettit's Prism](https://github.com/kdp1965/ihp-um-janestreet-prism),
-   whose power-stripe scripts this repository uses.
+   whose power-stripe scripts this repository uses. The macros are powered by real metal, added by the
+   `ExtendPowerStripes` step. The build also trims an empty keep-out from the macro's LEF, which the tool
+   otherwise reports as a short; the power pins are untouched, and LVS and the precheck pass on the result.
 4. **The 512-word version failed to route**, with 676 errors, though the chip was only 29% full. Seven wires caused all of them. The placer had
    packed the logic into the left 60% of the die, above the memories, and wires were pushed
    across the macros. Lowering the placement density

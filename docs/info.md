@@ -52,4 +52,5 @@ instead, four bits at a time and a strobe.
 
 Pull-up resistors on any pins used as open-drain (for example I2C SDA/SCL), and
 whatever the firmware talks to. USB, CAN and Ethernet also need their line
-drivers or transceivers.
+drivers or transceivers, and the Ethernet program needs a 40 MHz clock in place of
+50 MHz. The clock and the SPI host are the demo board's microcontroller.
