@@ -4,11 +4,11 @@
 
 Your firmware reads a sensor correctly on the bench and wrongly in the field. By the
 time you see the bad byte, the moment that caused it is gone. WireSpec keeps it: the
-chip records every value it reads from outside, and from that record alone your computer
+chip records every value it reads from outside, and from that record and the program your computer
 rebuilds **every clock cycle it ran**, with all registers, flags and pins. Then you step back from the bad
 byte to the instruction that caused it. No logic analyser, and no need to make it fail again.
 
-* **Any protocol, in software.** Ten so far, from UART to CAN, low-speed USB and 10 Mbit/s
+* **Protocols are software.** Ten so far, from UART to CAN, low-speed USB and 10 Mbit/s
   Ethernet that answers `ping`. The chip has no hardware block for any of them.
 * **A small record.** The Ethernet ping is 155,000 cycles, rebuilt from 1,300 bytes. The chip holds the first 256
   values, or streams them all off as it runs. It works because the
